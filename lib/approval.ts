@@ -12,7 +12,13 @@ export type ApprovalRequest = {
 };
 export const approvalState = (s: Settlement) => s.revoked ? 'revoked' : s.state || 'legacy_approved';
 export const arrangementApproved = (s?: Settlement | null) => !s || ['approved', 'legacy_approved'].includes(approvalState(s));
-export const cashierAccessible = (b: DeskBill) => arrangementApproved(b.settlement);
+// Distinct from arrangementApproved: a freshly TL-approved request is not yet
+// collectible until the cashier explicitly accepts its terms (acknowledge_request).
+// Legacy records predate that step and have no acknowledgment to wait for.
+export const cashierAccessible = (b: DeskBill) => {
+  const s = b.settlement;
+  return arrangementApproved(s) && (!s || s.state !== 'approved' || Boolean(s.acknowledged_at));
+};
 export function validDate(value: string) {
   return /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
 }

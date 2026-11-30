@@ -545,6 +545,7 @@ export function ServiceDesk({ demo, ready, initial, initialError = "" }: { demo:
       if (demo) {
         if (profile?.role !== "service_advisor" || bill.uploaded_by !== profile.id || bill.uploads?.confirmed_at || bill.approval_status !== "pending") throw new Error("Only your own draft bills can be deleted");
         const snapshot = readDemo();
+        if (bill.settlement && snapshot.bills.some(b => b.id !== bill.id && b.settlement?.id === bill.settlement!.id)) throw new Error("This bill is part of a multi-bill credit/insurance request. Update the request to remove it, or delete the other bills first.");
         snapshot.bills = snapshot.bills.filter(b => b.id !== bill.id); save(snapshot);
       } else { const result = await api("/api/bills/" + bill.id + "/delete", {}); warning = result.warning; }
       forgetPreview(bill.upload_id);

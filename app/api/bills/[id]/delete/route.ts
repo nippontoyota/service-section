@@ -7,11 +7,28 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   try {
     const { user, service } = await requireRole(request, "service_advisor");
     const { id } = await context.params;
-    const { data: bill, error } = await service.from("bills").select("id,upload_id,approval_status")
+    const { data: bill, error } = await service.from("bills").select("id,upload_id,approval_status,settlement_id")
       .eq("id", id).eq("uploaded_by", user.id).maybeSingle();
     if (error) throw error;
     if (!bill) return NextResponse.json({ error: "Bill not found." }, { status: 404 });
     if (bill.approval_status !== "pending") return NextResponse.json({ error: "Only draft bills can be deleted." }, { status: 409 });
+
+    // A bill can carry an in-progress credit/insurance request (settlement_id)
+    // before it is ever submitted. Since the upload is still unconfirmed here,
+    // that request can only be in 'draft' or 'returned' state. Deleting the
+    // bill without also resolving the request would either orphan it (if this
+    // is the only bill on it) or desync its bill count from its proposal (if
+    // shared with others), so we check first rather than leave that behind.
+    let settlementBillCount = 0;
+    if (bill.settlement_id) {
+      const { count, error: settlementCountError } = await service.from("bills")
+        .select("id", { count: "exact", head: true }).eq("settlement_id", bill.settlement_id);
+      if (settlementCountError) throw settlementCountError;
+      settlementBillCount = count ?? 0;
+      if (settlementBillCount > 1) {
+        return NextResponse.json({ error: "This bill is part of a multi-bill credit/insurance request. Update the request to remove it, or delete the other bills first." }, { status: 409 });
+      }
+    }
 
     // Claim the upload using the same state checked by process/confirm. This
     // prevents submission or another deletion while this draft is being removed.
@@ -21,10 +38,21 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     if (claimError) throw claimError;
     if (!upload) return NextResponse.json({ error: "Only unsubmitted drafts can be deleted. This upload may be busy; please refresh." }, { status: 409 });
     try {
+      // Pre-submission actions (e.g. choosing a payment route) can log an audit
+      // event against a still-pending bill. Only those pre-submission rows can
+      // exist here, since a submitted bill is never eligible for this route, so
+      // clearing them is safe and required: audit_events.bill_id is ON DELETE
+      // RESTRICT, which would otherwise block deleting the draft itself.
+      const { error: auditError } = await service.from("audit_events").delete().eq("bill_id", id);
+      if (auditError) throw auditError;
       const { data: deleted, error: deleteError } = await service.from("bills").delete()
         .eq("id", id).eq("uploaded_by", user.id).eq("approval_status", "pending").select("id");
       if (deleteError) throw deleteError;
       if (!deleted?.length) throw new Error("Bill could not be deleted. Refresh and try again.");
+      if (bill.settlement_id && settlementBillCount === 1) {
+        const { error: settlementError } = await service.from("settlement_cases").delete().eq("id", bill.settlement_id);
+        if (settlementError) throw settlementError;
+      }
       const { count, error: countError } = await service.from("bills").select("id", { count: "exact", head: true }).eq("upload_id", upload.id);
       if (countError) throw countError;
       let warning: string | undefined;

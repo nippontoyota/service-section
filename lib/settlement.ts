@@ -26,7 +26,7 @@ export function payerBalance(bill: DeskBill, payments: Payment[], payer: "custom
   return (payer === "customer" ? share : insurance ? bill.amount_paise - share : 0) - payerCollected(bill, payments, payer);
 }
 export function releaseCleared(bill: DeskBill, payments: Payment[]) {
-  if (!bill.uploads?.confirmed_at || !arrangementApproved(bill.settlement) || (bill.settlement?.state === "approved" && !bill.settlement.acknowledged_at)) return false;
+  if (!bill.uploads?.confirmed_at || !cashierAccessible(bill)) return false;
   if (isSupportingNote(bill) || isPaid(bill, payments)) return true;
   if (bill.approval_status !== "approved" || !bill.settlement || bill.settlement.revoked || bill.amount_paise === null) return false;
   return bill.settlement.kind === "insurance" ? payerBalance(bill, payments) === 0
