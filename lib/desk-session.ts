@@ -1,5 +1,5 @@
 import { requireStaff } from "./supabase-server";
-import type { Snapshot } from "./desk";
+import { isUploaderRole, type Snapshot } from "./desk";
 
 export async function loadDesk(request: Request) {
   const { profile, service } = await requireStaff(request, true);
@@ -7,7 +7,7 @@ export async function loadDesk(request: Request) {
   const { data, error } = await service.rpc("app_desk_snapshot", { staff: profile.id });
   if (error) throw new Error("Could not refresh workspace. Please retry.");
   const snapshot = data as Snapshot;
-  if (profile.role === "service_advisor") {
+  if (isUploaderRole(profile.role)) {
     const { data: drafts, error: draftError } = await service.from("uploads")
       .select("id,original_filename,status,processing_error,bills(*)")
       .eq("uploaded_by", profile.id).is("confirmed_at", null).order("created_at");

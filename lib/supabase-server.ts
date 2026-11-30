@@ -52,8 +52,9 @@ export async function requireStaff(request: Request, allowPasswordChange = false
   if (profile.must_change_password && !allowPasswordChange) throw new Error("Password change required");
   return { user: { id: profile.id }, profile, service, sessionHash };
 }
-export async function requireRole(request: Request, role: Role) {
+export async function requireRole(request: Request, role: Role | Role[]) {
   const auth = await requireStaff(request);
-  if (auth.profile.role !== role) throw new Error(role.replaceAll("_", " ") + " role required");
+  const allowed = Array.isArray(role) ? role : [role];
+  if (!allowed.includes(auth.profile.role)) throw new Error(allowed.map(r => r.replaceAll("_", " ")).join(" or ") + " role required");
   return auth;
 }

@@ -5,6 +5,8 @@ export const demoAccounts = [
   { id: "demo-tl", staff_id: "tl01", full_name: "Meera Menon", role: "team_leader", password: "LeaderDemo!2026" },
   { id: "demo-cashier", staff_id: "cashier01", full_name: "Riya Nair", role: "cashier", password: "CashierDemo!2026" },
   { id: "demo-advisor", staff_id: "advisor01", full_name: "Amal Joseph", role: "service_advisor", password: "AdvisorDemo!2026" },
+  { id: "demo-accessories", staff_id: "accessories01", full_name: "Nithya Pillai", role: "accessories", password: "AccessoriesDemo!2026" },
+  { id: "demo-counter-sale", staff_id: "countersale01", full_name: "Rahul Varma", role: "counter_sale", password: "CounterSaleDemo!2026" },
   { id: "demo-admin", staff_id: "admin01", full_name: "Centre Administrator", role: "super_admin", password: "AdminDemo!2026" },
 ] as const;
 export function freshDemo(): Snapshot {
@@ -13,8 +15,9 @@ export function freshDemo(): Snapshot {
 }
 export function upgradeDemo(snapshot: Snapshot): Snapshot {
   if (snapshot.schema_version === 2) {
-    if (snapshot.staff.some(p => p.id === "demo-tl")) return snapshot;
-    return { ...snapshot, staff: [...snapshot.staff, { id: "demo-tl", staff_id: "tl01", full_name: "Meera Menon", role: "team_leader", active: true, must_change_password: false }] };
+    const missing = demoAccounts.filter(a => !snapshot.staff.some(p => p.id === a.id));
+    if (!missing.length) return snapshot;
+    return { ...snapshot, staff: [...snapshot.staff, ...missing.map(a => ({ id: a.id, staff_id: a.staff_id, full_name: a.full_name, role: a.role, active: true, must_change_password: false }))] };
   }
   const next = structuredClone(snapshot);
   for (const b of next.bills) {

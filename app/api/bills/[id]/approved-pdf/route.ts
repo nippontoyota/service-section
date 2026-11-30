@@ -1,6 +1,6 @@
 import { requireStaff, AuthenticationError } from '@/lib/supabase-server';
 import { approvedPdf } from '@/lib/pdf/approved-copy';
-import type { DeskBill } from '@/lib/desk';
+import { isUploaderRole, type DeskBill } from '@/lib/desk';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 const headers = { 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff', 'X-Robots-Tag': 'noindex' };
@@ -8,10 +8,10 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
   try {
     const { id } = await context.params;
     const { service, profile } = await requireStaff(request);
-    if (!['cashier', 'team_leader', 'service_advisor', 'super_admin'].includes(profile.role)) return new Response('Bill not accessible', { status: 403, headers });
-    // Revoked documents remain available to their advisor, TL and admin, with an explicit revoked stamp.
+    if (!['cashier', 'team_leader', 'service_advisor', 'accessories', 'counter_sale', 'super_admin'].includes(profile.role)) return new Response('Bill not accessible', { status: 403, headers });
+    // Revoked documents remain available to their uploader, TL and admin, with an explicit revoked stamp.
     const { data: record, error } = await service.from('bills').select('*,settlement:settlement_cases(*),uploads!inner(storage_path,confirmed_at)').eq('id', id).single();
-    if (error || !record || (profile.role === 'service_advisor' && record.uploaded_by !== profile.id)) return new Response('Bill not accessible', { status: 404, headers });
+    if (error || !record || (isUploaderRole(profile.role) && record.uploaded_by !== profile.id)) return new Response('Bill not accessible', { status: 404, headers });
     const bill = record as DeskBill;
     const s = bill.settlement;
     if (!record.uploads.confirmed_at || s?.kind !== 'insurance' || !s.approved_name || !s.approved_at || !['approved', 'revoked'].includes(s.state || '')) return new Response('A recorded TL approval is required', { status: 409, headers });

@@ -1,5 +1,8 @@
-export type Role = "cashier" | "service_advisor" | "super_admin" | "security" | "team_leader";
+export type Role = "cashier" | "service_advisor" | "super_admin" | "security" | "team_leader" | "accessories" | "counter_sale";
 export type Staff = { id: string; staff_id: string; full_name: string; role: Role; active: boolean; must_change_password: boolean };
+// Roles that upload bills, own drafts, and can raise their own credit/insurance requests.
+export const uploaderRoles: Role[] = ["service_advisor", "accessories", "counter_sale"];
+export const isUploaderRole = (role?: Role | string | null) => uploaderRoles.includes(role as Role);
 export type PaymentEvidence = { amount_paise: number; method: string; date: string; evidence: string };
 export type BillDocument = {
   kind: "invoice" | "warranty_note" | "amc_note" | "unknown";

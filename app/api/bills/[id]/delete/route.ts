@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
 import { AuthenticationError, requireRole } from "@/lib/supabase-server";
+import { uploaderRoles } from "@/lib/desk";
 
 export const maxDuration = 60;
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   try {
-    const { user, service } = await requireRole(request, "service_advisor");
+    const { user, service } = await requireRole(request, uploaderRoles);
     const { id } = await context.params;
     const { data: bill, error } = await service.from("bills").select("id,upload_id,approval_status,settlement_id")
       .eq("id", id).eq("uploaded_by", user.id).maybeSingle();

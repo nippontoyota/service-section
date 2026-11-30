@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server";
 import { AuthenticationError, requireRole } from "@/lib/supabase-server";
-import { tokenNumber } from "@/lib/desk";
+import { tokenNumber, uploaderRoles } from "@/lib/desk";
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await context.params;
-    const { user, service } = await requireRole(request, "service_advisor");
+    const { user, service } = await requireRole(request, uploaderRoles);
     const body = await request.json();
     const tokens = body?.tokens ?? {};
     if (!tokens || typeof tokens !== "object" || Array.isArray(tokens)) return NextResponse.json({ error: "Invalid token numbers" }, { status: 400 });

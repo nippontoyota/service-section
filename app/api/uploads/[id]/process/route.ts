@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
 import { requireRole } from "@/lib/supabase-server";
+import { uploaderRoles } from "@/lib/desk";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -10,7 +11,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   let service: Awaited<ReturnType<typeof requireRole>>["service"] | undefined;
   let ownsClaim = false;
   try {
-    const auth = await requireRole(request, "service_advisor");
+    const auth = await requireRole(request, uploaderRoles);
     service = auth.service;
     const { data: upload, error: uploadError } = await service
       .from("uploads")

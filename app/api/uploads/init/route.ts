@@ -1,12 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { requireRole } from "@/lib/supabase-server";
+import { uploaderRoles } from "@/lib/desk";
 
 const MAX_SIZE = 10 * 1024 * 1024;
 
 export async function POST(request: Request) {
   try {
-    const { user, service } = await requireRole(request, "service_advisor");
+    const { user, service } = await requireRole(request, uploaderRoles);
     const body = (await request.json()) as { uploadId?: string; filename?: string; size?: number; type?: string };
     const filename = body.filename?.trim();
     if (!filename || !filename.toLowerCase().endsWith(".pdf") || body.type !== "application/pdf") {

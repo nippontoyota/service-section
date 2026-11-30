@@ -44,6 +44,22 @@ test('advisor request, TL correction and approval, cashier collection and follow
  assert.equal(arrangementApproved({...data.bills[0].settlement!,revoked:true}),false);
 });
 
+test('accessories and counter sale staff get the same draft-request parity as service advisors', () => {
+ const data = fixtureSnapshot();
+ const cashier = data.staff.find(p => p.role === 'cashier')!;
+ for (const role of ['accessories', 'counter_sale'] as const) {
+  const actor = data.staff.find(p => p.role === role)!;
+  const bill = { ...data.bills[1], uploaded_by: actor.id, approval_status: 'pending' as const, approved_by: null, approved_at: null, settlement: undefined, settlement_id: undefined };
+  const local = { ...data, payments: [], bills: [bill] };
+  const details = { contactPerson: 'Customer', contactNumber: '+919876543210', responsibleStaffId: actor.id, dueDate: '2099-12-01', remarks: 'Store credit pending pickup' };
+  const entries = [{ billId: bill.id, creditPaise: bill.amount_paise! }];
+  const saved = demoApproval(local, actor, normalizeApprovalRequest({ action: 'save_request', requestId: crypto.randomUUID(), kind: 'credit', details, entries }));
+  assert.equal(saved.bills[0].settlement!.kind, 'credit');
+  assert.equal(saved.bills[0].settlement!.recorded_by, actor.id);
+  assert.throws(() => demoApproval(local, cashier, normalizeApprovalRequest({ action: 'save_request', requestId: crypto.randomUUID(), kind: 'credit', details, entries })), /Advisor draft required/);
+ }
+});
+
 test('customer phone extraction excludes dealer and insurer contacts and rejects ambiguity',()=>{
  assert.equal(customerContact('Dealer Mobile: 9999999999\nDetails of Receiver (Billed To): Insurer\nMobile: 8888888888\nDetails of Consignee (Shipped To): Customer\nMobile: 9876543210\nPlace of Supply: Kerala'),'+919876543210');
  assert.equal(customerContact('Dealer Mobile: 9999999999'),'');

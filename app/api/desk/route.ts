@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { AuthenticationError, requireStaff, startSession } from "@/lib/supabase-server";
 import { hashPassword } from "@/lib/password";
 import { loadDesk } from "@/lib/desk-session";
-import { paymentMethod, transactionId } from "@/lib/desk";
+import { isUploaderRole, paymentMethod, transactionId } from "@/lib/desk";
 import { approvalActions, normalizeApprovalRequest } from "@/lib/approval";
 import { normalizeSettlementRequest } from "@/lib/settlement";
 export const runtime = "nodejs";
@@ -67,7 +67,7 @@ export async function POST(request: Request) {
       const { data: bill, error } = await service.from("bills")
         .select("upload_id,uploaded_by,uploads!inner(storage_path,confirmed_at)").eq("id", body.target).single();
       if (error || !bill) throw new Error("Bill not accessible");
-      if (profile.role === "service_advisor" && bill.uploaded_by !== user.id) throw new Error("Bill not accessible");
+      if (isUploaderRole(profile.role) && bill.uploaded_by !== user.id) throw new Error("Bill not accessible");
       const upload = bill.uploads as unknown as { storage_path: string; confirmed_at: string | null };
       if (profile.role === "cashier" && !upload.confirmed_at) throw new Error("PDF not accessible");
       return json({ url: `/api/bills/${body.target}/pdf`, uploadId: body.target, expiresAt: Date.now() + 300_000 });
@@ -84,7 +84,7 @@ export async function POST(request: Request) {
       } else {
         const temporaryPassword = body.action === "reset_staff" ? randomBytes(18).toString("base64url") + "!a9" : undefined;
         if (body.action === "create_staff") {
-          if (!/^[a-z0-9_]{3,40}$/.test(body.staffId ?? "") || !["cashier","service_advisor","super_admin","security","team_leader"].includes(body.role) || typeof body.fullName !== "string" || !body.fullName.trim() || body.fullName.length > 100) throw new Error("Valid user ID, name and role required");
+          if (!/^[a-z0-9_]{3,40}$/.test(body.staffId ?? "") || !["cashier","service_advisor","accessories","counter_sale","super_admin","security","team_leader"].includes(body.role) || typeof body.fullName !== "string" || !body.fullName.trim() || body.fullName.length > 100) throw new Error("Valid user ID, name and role required");
         }
         const passwordHash = await hashPassword(temporaryPassword ?? body.password, body.action === "create_staff" ? 8 : 128);
         const { error } = await service.rpc("app_staff_account", {

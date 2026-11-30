@@ -1,4 +1,4 @@
-import { balance, collected, customerKey, indiaDate, isSupportingNote, type DeskBill, type Snapshot, type Staff } from './desk';
+import { balance, collected, customerKey, indiaDate, isSupportingNote, isUploaderRole, type DeskBill, type Snapshot, type Staff } from './desk';
 import { payerCollected, vehicleKey, type Settlement, type SettlementDetails } from './settlement';
 
 export const approvalActions = ['save_request', 'submit_request', 'approve_request', 'return_request', 'acknowledge_request', 'add_followup', 'set_bill_route'] as const;
@@ -71,13 +71,13 @@ export function demoApproval(snapshot: Snapshot, actor: Staff, r: ApprovalReques
   let s = bills[0]?.settlement;
   if (r.action === 'set_bill_route') {
     const b = next.bills.find(b => b.id === r.target);
-    if (actor.role !== 'service_advisor' || !b || b.uploaded_by !== actor.id || b.uploads?.confirmed_at || b.settlement) throw new Error('Only your unsubmitted ordinary bill can be classified');
+    if (!isUploaderRole(actor.role) || !b || b.uploaded_by !== actor.id || b.uploads?.confirmed_at || b.settlement) throw new Error('Only your unsubmitted ordinary bill can be classified');
     b.payment_route = 'ordinary'; bills = [b];
   } else {
     if (s && s.revision !== r.revision) throw new Error('Request changed. Refresh before continuing.');
     if (!s && r.action !== 'save_request') throw new Error('Request not found');
     if (r.action === 'save_request') {
-      if (actor.role !== 'service_advisor' || (s && (s.recorded_by !== actor.id || !['draft', 'returned'].includes(approvalState(s))))) throw new Error('Advisor draft required');
+      if (!isUploaderRole(actor.role) || (s && (s.recorded_by !== actor.id || !['draft', 'returned'].includes(approvalState(s))))) throw new Error('Advisor draft required');
       const chosen = r.entries.map(e => next.bills.find(b => b.id === e.billId));
       if (chosen.some(b => !b || b.uploaded_by !== actor.id || isSupportingNote(b) || b.gate_completed || (b.settlement && b.settlement.id !== s?.id && !b.settlement.revoked))) throw new Error('Select your available invoices');
       const first = chosen[0]!;
@@ -96,7 +96,7 @@ export function demoApproval(snapshot: Snapshot, actor: Staff, r: ApprovalReques
       s!.approved_snapshot = { details: structuredClone(s!.details), entries: structuredClone(r.entries), bills: bills.map(b => ({ id: b.id, customer_name: b.customer_name, invoice_reference: b.invoice_reference, amount_paise: b.amount_paise })) };
       for (const b of bills) { const e = r.entries.find(e => e.billId === b.id)!; b.customer_share_paise = s!.kind === 'insurance' ? b.amount_paise! - e.insurerPaise! : null; b.credit_limit_paise = s!.kind === 'credit' ? e.creditPaise : null; }
     } else if (r.action === 'submit_request') {
-      if (actor.role !== 'service_advisor' || s!.recorded_by !== actor.id || !['draft', 'returned'].includes(approvalState(s!)) || bills.some(b => !b.uploads?.confirmed_at)) throw new Error('Submit the advisor uploads first');
+      if (!isUploaderRole(actor.role) || s!.recorded_by !== actor.id || !['draft', 'returned'].includes(approvalState(s!)) || bills.some(b => !b.uploads?.confirmed_at)) throw new Error('Submit the advisor uploads first');
       validateApproval(s!, bills, next.payments); s!.state = 'pending'; s!.submitted_snapshot = { details: structuredClone(s!.details), entries: structuredClone(s!.proposal) };
     } else if (r.action === 'return_request') {
       if (actor.role !== 'team_leader' || approvalState(s!) !== 'pending') throw new Error('Pending request and Team Leader required');
@@ -111,7 +111,7 @@ export function demoApproval(snapshot: Snapshot, actor: Staff, r: ApprovalReques
     }
     if (s) {
       if (r.action !== 'save_request') s.revision = (s.revision || 0) + 1;
-      const responsible = next.staff.find(p => p.id === s!.details.responsibleStaffId && p.role === 'service_advisor' && p.active);
+      const responsible = next.staff.find(p => p.id === s!.details.responsibleStaffId && isUploaderRole(p.role) && p.active);
       if (['save_request', 'approve_request'].includes(r.action)) { if (!responsible) throw new Error('Choose an active responsible advisor'); s.details.responsibleStaff = responsible.full_name; }
       for (const b of bills) { b.settlement = structuredClone(s); b.payment_route = s.kind; }
     }
