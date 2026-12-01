@@ -557,7 +557,15 @@ export function ServiceDesk({ demo, ready, initial, initialError = "" }: { demo:
   }
   function choosePaymentRoute(bill: DeskBill, route: "ordinary" | "insurance" | "credit") {
     if (busy || batchBusy || needsRefresh) return;
-    if (route === "ordinary") void action({ action: "set_bill_route", target: bill.id, requestId: crypto.randomUUID() });
+    if (route === "ordinary") {
+      // Reflect the choice immediately; the write below still goes through the
+      // normal save-and-refresh flow, which corrects this if it fails.
+      const previousRoute = bill.payment_route;
+      setData(current => ({ ...current, bills: current.bills.map(b => b.id === bill.id ? { ...b, payment_route: "ordinary" } : b) }));
+      void action({ action: "set_bill_route", target: bill.id, requestId: crypto.randomUUID() }).then(ok => {
+        if (!ok) setData(current => ({ ...current, bills: current.bills.map(b => b.id === bill.id ? { ...b, payment_route: previousRoute } : b) }));
+      });
+    }
     else setPaymentForm({ billId: bill.id, kind: route });
   }
   function selectBill(id: string | null) {
