@@ -9,10 +9,14 @@ const dateTime = (value: string) => new Date(value).toLocaleString('en-IN', { ti
 export function ApprovalPanel({ bill, snapshot, actor, busy, onSubmit, demo = false, initialKind, formOnly = false, onSaved, onViewBill }: { bill: DeskBill; snapshot: Snapshot; actor: Staff; busy: boolean; onSubmit: Submit; demo?: boolean; initialKind?: 'insurance' | 'credit'; formOnly?: boolean; onSaved?: () => void; onViewBill?: (bill: DeskBill) => void }) {
   const s = bill.settlement, state = s ? approvalState(s) : undefined;
   const kind = initialKind || s?.kind || bill.payment_route || 'ordinary';
+  // Extended warranty claims are billed to the manufacturer (Toyota/Assurant),
+  // not the customer, so they need the insurance route with no customer share
+  // by default — unlike a genuine insurer claim, which usually has an excess.
+  const isWarrantyClaim = Boolean(bill.field_confidence?.document?.billType?.startsWith('Extended warranty'));
   const [details, setDetails] = useState<SettlementDetails>({
     responsibleStaffId: actor.id, responsibleStaff: actor.full_name,
     contactPerson: kind === 'insurance' ? '' : bill.customer_name, contactNumber: kind === 'insurance' ? '' : bill.customer_phone || bill.field_confidence?.document?.customerPhone || '',
-    insurer: /insur|assurance/i.test(bill.field_confidence?.document?.billedTo || '') ? bill.field_confidence?.document?.billedTo : '',
+    insurer: isWarrantyClaim || /insur|assurance/i.test(bill.field_confidence?.document?.billedTo || '') ? bill.field_confidence?.document?.billedTo : '',
     ...s?.details,
   });
   const related = snapshot.bills.filter(b => s && !s.revoked ? b.settlement?.id === s.id : b.uploaded_by === actor.id && b.amount_paise !== null && !b.gate_completed && (!b.settlement || b.settlement.revoked) && (!collected(b, snapshot.payments) || b.settlement?.revoked) && customerKey(b) === customerKey(bill) && (b.id === bill.id || (vehicleKey(bill.vehicle_no_display) && vehicleKey(b.vehicle_no_display) === vehicleKey(bill.vehicle_no_display))));
@@ -20,7 +24,7 @@ export function ApprovalPanel({ bill, snapshot, actor, busy, onSubmit, demo = fa
   const savedAmounts = Object.fromEntries((s?.proposal || []).map(e => [e.billId, String((s?.kind === 'insurance' ? (related.find(b => b.id === e.billId)?.amount_paise || 0) - (e.insurerPaise || 0) : e.creditPaise || 0) / 100)]));
   const [amounts, setAmounts] = useState<Record<string, string>>(savedAmounts);
   const [editingTerms, setEditingTerms] = useState(false), [rejecting, setRejecting] = useState(false);
-  const amountFor = (b: DeskBill) => amounts[b.id] ?? String((kind === 'insurance' ? Math.min(200000, b.amount_paise || 0) : balance(b, snapshot.payments) || 0) / 100);
+  const amountFor = (b: DeskBill) => amounts[b.id] ?? String((kind === 'insurance' ? (isWarrantyClaim ? 0 : Math.min(200000, b.amount_paise || 0)) : balance(b, snapshot.payments) || 0) / 100);
   const [reason, setReason] = useState('');
   const [error, setError] = useState('');
   const [followup, setFollowup] = useState({ contact: s?.details.contactPerson || '', note: '', promisedDate: '', nextDate: '' });
@@ -90,6 +94,7 @@ export function ApprovalPanel({ bill, snapshot, actor, busy, onSubmit, demo = fa
 export function PaymentRoutePicker({ bill, busy, onChoose }: { bill: DeskBill; busy: boolean; onChoose: (route: 'ordinary' | 'insurance' | 'credit') => void }) {
   const activeRequest = bill.settlement && !bill.settlement.revoked;
   const route = activeRequest ? bill.settlement!.kind : bill.payment_route || '';
+  const isWarrantyClaim = Boolean(bill.field_confidence?.document?.billType?.startsWith('Extended warranty'));
   return <div className="sd-payment-route-picker">
     <label><span>Payment type</span><select aria-label={`Payment type for ${bill.invoice_reference || 'bill'}`} disabled={busy} value={route} onChange={e => { if (e.target.value) onChoose(e.target.value as 'ordinary' | 'insurance' | 'credit'); }}>
       <option value="" disabled>Choose payment route</option>
@@ -97,6 +102,7 @@ export function PaymentRoutePicker({ bill, busy, onChoose }: { bill: DeskBill; b
       <option value="insurance" disabled={Boolean(activeRequest && route !== 'insurance')}>Insurer</option>
       <option value="credit" disabled={Boolean(activeRequest && route !== 'credit')}>Credit form – service</option>
     </select></label>
+    {isWarrantyClaim && !route && <small className="sd-warning">Billed to {bill.field_confidence?.document?.billedTo} — this reads as an extended warranty claim. Choose <strong>Insurer</strong>, not Cash, unless the customer genuinely owes this.</small>}
     {activeRequest && <button className="sd-secondary" type="button" disabled={busy} onClick={() => onChoose(bill.settlement!.kind)}>Open {route === 'insurance' ? 'insurer' : 'credit'} form</button>}
     {route === 'ordinary' && <small>Saved · cashier collects payment</small>}
   </div>;

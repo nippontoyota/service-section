@@ -192,6 +192,14 @@ export async function extractBills(data: Uint8Array) {
       financial.extractionIssues = financial.extractionIssues.filter(issue => !issue.startsWith("Invoice total could not"));
       financial.amountEvidence = "No monetary total stated; covered by " + (document.kind === "amc_note" ? "AMC" : "warranty / free maintenance") + ".";
     }
+    // Extended warranty invoices are billed to the manufacturer, not the customer.
+    // The stated total is the manufacturer's claim value, not something to collect
+    // here, so it is not surfaced as a payable amount.
+    if (document.billType.startsWith("Extended warranty")) {
+      financial.amountPaise = null;
+      financial.extractionIssues = financial.extractionIssues.filter(issue => !issue.startsWith("Invoice total could not") && !issue.startsWith("Conflicting invoice totals"));
+      financial.amountEvidence = "No monetary total stated; covered by extended warranty (" + document.billedTo + ").";
+    }
     return {
       ...financial,
       pageFrom: from + 1,
