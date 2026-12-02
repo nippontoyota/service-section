@@ -9,7 +9,7 @@ import type { ExtractedBill } from "@/lib/pdf/extract";
 import { importReferenceBills, isBuiltInSample } from "@/lib/import-reference-bills";
 import { DeskShell } from "./desk-shell";
 import { DeskSidebar } from "./desk-sidebar";
-import { Brand, ToyotaEmblem } from "./desk-brand";
+import { Brand } from "./desk-brand";
 import { fileIdentity, selectFiles, restoreDrafts, withWorkers, type UploadFile } from "@/lib/upload-queue";
 import { PdfLinks } from "@/lib/pdf-preview";
 import { customerPhone } from "@/lib/whatsapp";
@@ -617,7 +617,7 @@ export function ServiceDesk({ demo, ready, initial, initialError = "" }: { demo:
 
   if (!profile) return <div className="sd-login"><OperationDialog operation={feedback.operation} onDismiss={feedback.dismiss}/>
     <section className="sd-login-story" aria-labelledby="sd-login-title">
-      <header className="sd-login-brand"><div className="sd-nippon-wordmark"><ToyotaEmblem/><div>NIPPON <span>TOYOTA</span></div></div><span className="sd-portal-label">SERVICE PORTAL</span></header>
+      <header className="sd-login-brand"><Brand/><span className="sd-portal-label">SERVICE PORTAL</span></header>
       <div className="sd-login-intro"><span className="sd-eyebrow">CARE THAT GOES THE EXTRA MILE</span><h1 id="sd-login-title">Great service.<br /><span>Starts here.</span></h1><p>From the service bay to the counter.<br />Every bill. Every detail. In one place.</p></div>
       <div className="sd-fortuner-stage">
         <div className="sd-fortuner-backdrop" aria-hidden="true" />

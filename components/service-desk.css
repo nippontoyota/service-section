@@ -16,15 +16,12 @@
 .sd-primary.sd-primary:hover{background:var(--sd-accent-hover);border-color:var(--sd-accent-hover)}
 .sd-secondary.sd-secondary{background:#fff;padding:11px 15px}
 .sd-plain.sd-plain{border:0;background:transparent}
-.sd-brand{display:flex;align-items:center;font-size:22px;letter-spacing:-1px;font-weight:800;white-space:nowrap}
-.sd-brand>span:first-child{background:var(--sd-accent);display:grid;place-items:center;width:36px;height:36px;border-radius:10px;margin-right:10px;color:#fff;transform:none}
-.sd-brand>span:last-child{color:var(--sd-accent)}
+.sd-brand{display:flex;align-items:center;gap:10px;font-size:15px;letter-spacing:-.5px;font-weight:800;white-space:nowrap;color:#000}
 .sd-login{min-height:100svh;display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);padding:18px;background:#fff}
 .sd-login-story{padding:34px 38px 24px;display:flex;flex-direction:column;min-width:0;background:var(--sd-bg);border-radius:14px;position:relative;isolation:isolate}
 .sd-login-brand{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:20px}
-.sd-nippon-wordmark{display:flex;align-items:center;gap:12px;font-size:20px;font-weight:800;letter-spacing:-.6px}
-.sd-toyota-emblem{width:44px;height:31px;flex-shrink:0;color:var(--sd-accent)}
-.sd-nippon-wordmark span{color:var(--sd-accent)}
+.sd-login-brand .sd-brand{font-size:20px}
+.sd-toyota-emblem{width:44px;height:auto;flex-shrink:0}
 .sd-portal-label{font-size:9px;letter-spacing:.16em;font-weight:650;color:#717174}
 .sd-login-intro{position:relative;z-index:2;margin-top:65px}
 .sd-login .sd-eyebrow{color:var(--sd-muted);font-size:10px;letter-spacing:.14em}
@@ -196,7 +193,6 @@
 @media(max-width:760px){
   .sd-login{grid-template-columns:minmax(0,1fr);padding:10px}
   .sd-login-story{min-height:0;padding:24px 24px 18px}
-  .sd-nippon-wordmark{font-size:17px}
   .sd-portal-label{font-size:7px;letter-spacing:.1em}
   .sd-login-intro{margin-top:36px}
   .sd-login-story h1{font-size:clamp(32px,8vw,46px);margin:14px 0}
@@ -276,7 +272,6 @@
 @media(max-width:420px){
   .sd-login-story{padding:22px 18px 16px}
   .sd-login-brand{gap:12px}
-  .sd-nippon-wordmark{gap:8px;font-size:16px}
   .sd-login-intro{margin-top:26px}
   .sd-login-panel{padding:30px 14px}
   .sd-login-product{gap:12px;margin-bottom:28px}
@@ -355,9 +350,8 @@
 .sd-auth-transition[open]{display:grid;place-items:center}
 .sd-auth-transition::backdrop{background:#f7f7f8}
 .sd-auth-content{width:min(100%,380px);text-align:center}
-.sd-auth-content .sd-brand{justify-content:center;font-size:32px;margin-bottom:44px;letter-spacing:-1.4px}
-.sd-auth-content .sd-brand>span:first-child{width:54px;height:54px;border-radius:16px;margin-right:14px;animation:sd-auth-pulse 1.6s ease-in-out infinite}
-.sd-auth-content .sd-brand svg{width:29px;height:29px}
+.sd-auth-content .sd-brand{justify-content:center;font-size:26px;margin-bottom:44px;letter-spacing:-1px}
+.sd-auth-content .sd-brand .sd-toyota-emblem{width:54px;animation:sd-auth-pulse 1.6s ease-in-out infinite}
 .sd-auth-content h1{font-size:26px;font-weight:650;letter-spacing:-.035em;margin:0 0 12px}
 .sd-auth-content p{font-size:14px;color:var(--sd-muted);line-height:1.6;margin:0}
 .sd-auth-progress{display:flex;justify-content:center;gap:7px;margin:26px 0 52px}
@@ -365,7 +359,7 @@
 .sd-auth-progress>span:nth-child(2){animation-delay:.16s}.sd-auth-progress>span:nth-child(3){animation-delay:.32s}
 .sd-auth-caption{font-size:9px;letter-spacing:.15em;font-weight:650;color:var(--sd-muted)}
 @keyframes sd-auth-pulse{0%,100%{opacity:1}50%{opacity:.35}}
-@media(prefers-reduced-motion:reduce){.sd-auth-content .sd-brand>span:first-child,.sd-auth-progress>span{animation:none}}
+@media(prefers-reduced-motion:reduce){.sd-auth-content .sd-brand .sd-toyota-emblem,.sd-auth-progress>span{animation:none}}
 .sd-whatsapp-icon{flex-shrink:0;vertical-align:middle}
 .sd-whatsapp-label{display:inline-flex;align-items:center;gap:7px;line-height:1.5}
 .sd-whatsapp-label>.sd-whatsapp-icon{width:16px;height:16px;color:#128c4a}
@@ -381,7 +375,7 @@
 .sd-dialog-close.sd-dialog-close{position:static;min-width:44px;min-height:44px;display:grid;place-items:center;flex-shrink:0}
 .sd-dialog-body{padding:24px;overflow:auto;min-height:0;overscroll-behavior:contain}
 .sd-upload-footer.sd-upload-footer{position:static;flex-shrink:0;padding:12px 24px;margin:0;max-height:35dvh;overflow:auto}
-.sd-auth-content>.sd-toyota-emblem{width:112px;height:78px;color:#d71920;margin:0 auto 28px}
+.sd-auth-content>.sd-toyota-emblem{width:112px;height:auto;margin:0 auto 28px}
 .sd-operation[data-outcome="pending"] .sd-toyota-emblem{animation:sd-auth-pulse 1.6s ease-in-out infinite}
 .sd-operation-tick{color:#187443;margin:0 auto 16px}
 .sd-operation .sd-auth-caption{display:block;margin-top:32px}
