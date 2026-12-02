@@ -17,7 +17,6 @@ export function SecurityWorkspace({ origin, code }: { origin: string; code?: str
  const stopped = useRef(false);
  const inFlight = useRef(false);
  const [scanning, setScanning] = useState(false);
- const [link, setLink] = useState("");
  const [error, setError] = useState("");
  const [pass, setPass] = useState<GatePass | null>(null);
  const [busy, setBusy] = useState(Boolean(code));
@@ -95,7 +94,7 @@ export function SecurityWorkspace({ origin, code }: { origin: string; code?: str
  function accept(value: string) {
   scanner.current?.stop(); setScanning(false);
   const parsed = gateCodeFromLink(value, origin);
-  if (!parsed) { setError("Invalid. Scan or paste a BillDesk gate-pass link."); return; }
+  if (!parsed) { setError("Invalid QR code. Try scanning again."); return; }
   window.location.assign("/security/verify/" + parsed);
  }
  async function start() {
@@ -161,7 +160,6 @@ export function SecurityWorkspace({ origin, code }: { origin: string; code?: str
    <video ref={video} muted playsInline className={scanning ? "" : "gate-hidden"}/>
    <button className="sd-primary" disabled={scanning} onClick={() => void start()}>Scan QR</button>
    {scanning && <button onClick={() => { stopped.current = true; scanner.current?.stop(); setScanning(false); }}>Stop camera</button>}
-   <form onSubmit={e => { e.preventDefault(); accept(link); }}><label>Or paste a gate-pass link<input type="url" required value={link} onChange={e => setLink(e.target.value)} placeholder={origin + "/g/…"}/></label><button className="sd-secondary">Verify link</button></form>
    <section className="gate-entries-section">
     <h2>Sales &amp; Others — mark exited</h2>
     <form onSubmit={e => { e.preventDefault(); void loadOpenEntries(search); }}><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search by registration"/><button className="sd-secondary">Search</button></form>
