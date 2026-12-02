@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { Brand } from "./desk-brand";
 import type QrScanner from "qr-scanner";
 import { gateCodeFromLink, type GatePass } from "@/lib/gate-pass";
+import { normalizeVehicle, entryPurposes, purposeLabel, type EntryPurpose, type GateEntry } from "@/lib/gate-entries";
 import { requestJson, RequestTimeoutError } from "@/lib/operation";
 import { OperationDialog, OperationStatus, useOperation } from "./operation-feedback";
 import "./service-desk.css";
@@ -24,6 +25,45 @@ export function SecurityWorkspace({ origin, code }: { origin: string; code?: str
  const [signingOut, setSigningOut] = useState(false);
  const [logoutUncertain, setLogoutUncertain] = useState(false);
  const logoutLock = useRef(false);
+ // Entry/exit is a plain client-side toggle -- no navigation, no network call,
+ // so flipping it is instant regardless of how busy the server is.
+ const [mode, setMode] = useState<"exit" | "entry">("exit");
+ const [vehicleInput, setVehicleInput] = useState("");
+ const [entryBusy, setEntryBusy] = useState(false);
+ const [entryNote, setEntryNote] = useState("");
+ const vehicleField = useRef<HTMLInputElement>(null);
+ const [openEntries, setOpenEntries] = useState<GateEntry[]>([]);
+ const [entriesLoading, setEntriesLoading] = useState(false);
+ const [search, setSearch] = useState("");
+ const [exitingId, setExitingId] = useState("");
+ async function loadOpenEntries(term = "") {
+  setEntriesLoading(true);
+  try { setOpenEntries(await requestJson("/api/gate-entries" + (term ? "?search=" + encodeURIComponent(term) : ""))); }
+  catch { /* Leaves the previous list visible; the retry button covers a hard failure. */ }
+  finally { setEntriesLoading(false); }
+ }
+ useEffect(() => { if (!code && mode === "exit") void loadOpenEntries(search); }, [code, mode]); // eslint-disable-line react-hooks/exhaustive-deps
+ async function logEntry(purpose: EntryPurpose) {
+  if (entryBusy) return;
+  let vehicle: string;
+  try { vehicle = normalizeVehicle(vehicleInput); } catch (e) { setEntryNote((e as Error).message); return; }
+  setEntryBusy(true); setEntryNote("");
+  try {
+   await requestJson("/api/gate-entries", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ vehicle, purpose }) }, true);
+   setEntryNote(`${vehicle} logged · ${purposeLabel[purpose]} · ${new Date().toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit" })}`);
+   setVehicleInput(""); vehicleField.current?.focus();
+  } catch (e) { setEntryNote(e instanceof Error ? e.message : "Could not log entry. Retry."); }
+  finally { setEntryBusy(false); }
+ }
+ async function markExited(entry: GateEntry) {
+  if (exitingId) return;
+  setExitingId(entry.id);
+  try {
+   await requestJson("/api/gate-entries/" + entry.id + "/mark-exit", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }, true);
+   setOpenEntries(current => current.filter(e => e.id !== entry.id));
+  } catch (e) { setEntryNote(e instanceof Error ? e.message : "Could not mark exited. Retry."); }
+  finally { setExitingId(""); }
+ }
  useEffect(() => () => { stopped.current = true; scanner.current?.destroy(); }, []);
  async function check(confirm = false) {
   if (!code || inFlight.current || (confirm && uncertain.current)) return;
@@ -91,7 +131,12 @@ export function SecurityWorkspace({ origin, code }: { origin: string; code?: str
  }
  return <main className="sd-app gate-security"><OperationDialog operation={feedback.operation} onDismiss={feedback.dismiss}/><section className="gate-card"><OperationStatus operation={feedback.operation}/>
   <header><Brand/><button disabled={signingOut || logoutUncertain} onClick={() => void logout()}>Sign out</button></header>
-  <p className="sd-eyebrow">SECURITY · VEHICLE EXIT</p><h1>{code ? "Check vehicle" : "Scan gate pass"}</h1>
+  {!code && <div className="gate-mode-toggle" role="group" aria-label="Vehicle entry or exit">
+   <button aria-pressed={mode === "exit"} className={mode === "exit" ? "sd-primary" : "sd-secondary"} onClick={() => { setMode("exit"); setEntryNote(""); }}>Vehicle exiting</button>
+   <button aria-pressed={mode === "entry"} className={mode === "entry" ? "sd-primary" : "sd-secondary"} onClick={() => { setMode("entry"); setEntryNote(""); }}>Vehicle entering</button>
+  </div>}
+  <p className="sd-eyebrow">{code ? "SECURITY · VEHICLE EXIT" : mode === "entry" ? "SECURITY · VEHICLE ENTRY" : "SECURITY · VEHICLE EXIT"}</p>
+  <h1>{code ? "Check vehicle" : mode === "entry" ? "Log vehicle entry" : "Scan gate pass"}</h1>
   {error && <p role="alert" className="sd-warning">{error}</p>}
   {logoutUncertain && <button onClick={() => window.location.reload()}>Refresh status</button>}
   {code ? <>
@@ -103,12 +148,31 @@ export function SecurityWorkspace({ origin, code }: { origin: string; code?: str
    </div>}
    {!confirmed && <button disabled={busy} className="sd-secondary" onClick={() => void check()}>{busy ? "Checking…" : "Retry verification"}</button>}
    <a className="gate-next" href="/security">Scan next vehicle</a>
+  </> : mode === "entry" ? <>
+   <p>Enter the registration, then tap why the vehicle is here — this logs the entry immediately.</p>
+   <input ref={vehicleField} autoFocus value={vehicleInput} onChange={e => setVehicleInput(e.target.value)} placeholder="e.g. KL07AB1234" disabled={entryBusy}
+    onKeyDown={e => { if (e.key === "Enter") e.preventDefault(); }}/>
+   <div className="gate-purpose-buttons">
+    {entryPurposes.map(purpose => <button key={purpose} className="sd-primary" disabled={entryBusy || !vehicleInput.trim()} onClick={() => void logEntry(purpose)}>{purposeLabel[purpose]}</button>)}
+   </div>
+   {entryNote && <p role="status" className="gate-note">{entryNote}</p>}
   </> : <>
    <p>Scan the customer’s QR code, then compare the vehicle before confirming exit.</p>
    <video ref={video} muted playsInline className={scanning ? "" : "gate-hidden"}/>
    <button className="sd-primary" disabled={scanning} onClick={() => void start()}>Scan QR</button>
    {scanning && <button onClick={() => { stopped.current = true; scanner.current?.stop(); setScanning(false); }}>Stop camera</button>}
    <form onSubmit={e => { e.preventDefault(); accept(link); }}><label>Or paste a gate-pass link<input type="url" required value={link} onChange={e => setLink(e.target.value)} placeholder={origin + "/g/…"}/></label><button className="sd-secondary">Verify link</button></form>
+   <section className="gate-entries-section">
+    <h2>Sales &amp; Others — mark exited</h2>
+    <form onSubmit={e => { e.preventDefault(); void loadOpenEntries(search); }}><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search by registration"/><button className="sd-secondary">Search</button></form>
+    {entryNote && <p role="status" className="gate-note">{entryNote}</p>}
+    {entriesLoading && !openEntries.length && <p role="status">Loading…</p>}
+    {!entriesLoading && !openEntries.length && <p className="gate-note">No sales or others vehicles currently inside.</p>}
+    <ul className="gate-entries-list">{openEntries.map(entry => <li key={entry.id}>
+     <span><strong>{entry.vehicle}</strong><small>{purposeLabel[entry.purpose]} · in {new Date(entry.entered_at).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit" })}</small></span>
+     <button disabled={Boolean(exitingId)} onClick={() => void markExited(entry)}>{exitingId === entry.id ? "Marking…" : "Mark exited"}</button>
+    </li>)}</ul>
+   </section>
   </>}
  </section></main>;
 }

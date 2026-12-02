@@ -1,1 +1,10 @@
 .gate-security{min-height:100dvh;display:block;padding:24px 16px;background:#f3f5f8;color:#192b3c}.gate-card{max-width:480px;margin:auto;background:#fff;padding:24px;border:1px solid #dce3eb;border-radius:16px}.gate-card header{display:flex;justify-content:space-between;align-items:center;margin-bottom:32px}.gate-card h1{font-size:30px}.gate-card button,.gate-card input{min-height:48px}.gate-card button{margin:8px 8px 8px 0}.gate-card input{display:block;width:100%;margin:12px 0;padding:12px;box-sizing:border-box}.gate-card form{margin-top:28px}.gate-card video{width:100%;border-radius:8px}.gate-card .gate-hidden{display:none}.gate-registration{font-family:ui-monospace,monospace;font-size:clamp(24px,7vw,36px);letter-spacing:.03em;border:2px solid #192b3c;border-radius:5px;padding:12px;text-align:center;overflow-wrap:anywhere}.gate-result{font-weight:700;padding:12px;background:#fff1db;color:#733f00;border-radius:6px}.gate-valid{background:#e4f4ea;color:#175834}.gate-card dt{margin-top:16px;color:#586575}.gate-card dd{margin:4px 0}.gate-next{display:block;margin-top:24px;color:#17489d}.gate-card a:focus-visible,.gate-card button:focus-visible,.gate-card input:focus-visible{outline:3px solid #2861bb;outline-offset:3px}
+.gate-mode-toggle{display:flex;gap:8px;margin-bottom:20px}.gate-mode-toggle button{flex:1;margin:0}
+.gate-purpose-buttons{display:flex;gap:8px;margin-top:4px}.gate-purpose-buttons button{flex:1;margin:0}
+.gate-note{color:#586575;font-size:14px;margin:8px 0}
+.gate-entries-section{margin-top:28px;padding-top:20px;border-top:1px solid #dce3eb}.gate-entries-section h2{font-size:18px;margin:0 0 8px}
+.gate-entries-section form{display:flex;gap:8px;margin-top:0}.gate-entries-section form input{flex:1;margin:0}.gate-entries-section form button{margin:0}
+.gate-entries-list{list-style:none;padding:0;margin:12px 0 0}
+.gate-entries-list li{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid #eef1f5}
+.gate-entries-list small{display:block;color:#586575;margin-top:2px}
+.gate-entries-list button{margin:0}
