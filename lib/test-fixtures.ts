@@ -4,7 +4,7 @@ import { demoAccounts } from "./desk-demo";
 export function fixtureSnapshot(): Snapshot {
   const now = new Date().toISOString();
   const date = indiaDate();
-  const staff: Staff[] = demoAccounts.map(p => ({ id: p.id, staff_id: p.staff_id, full_name: p.full_name, role: p.role, active: true, must_change_password: false }));
+  const staff: Staff[] = demoAccounts.map(p => ({ id: p.id, staff_id: p.staff_id, full_name: p.full_name, role: p.role, active: true, must_change_password: false, branch_id: null }));
   const bills = ["Asha Nair", "Rahul Menon", "Asha Nair", "Suresh Kumar", "Priya Das", "Arjun Nair"].map((name, i) => ({
     customer_reference: i === 2 ? "DEMO-CUSTOMER-0" : "DEMO-CUSTOMER-" + i,
     customer_id: "demo-customer:REF:DEMOCUSTOMER" + (i === 2 ? 0 : i),

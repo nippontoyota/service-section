@@ -71,6 +71,10 @@ export async function POST(request: Request) {
       const upload = bill.uploads as unknown as { storage_path: string; confirmed_at: string | null };
       if (profile.role === "cashier" && !upload.confirmed_at) throw new Error("PDF not accessible");
       return json({ url: `/api/bills/${body.target}/pdf`, uploadId: body.target, expiresAt: Date.now() + 300_000 });
+    } else if (body.action === "create_branch") {
+      if (profile.role !== "super_admin") throw new Error("Super admin role required");
+      const { error } = await service.rpc("app_create_branch", { actor: user.id, code: body.code, name: body.name });
+      if (error) throw new Error(error.code === "PGRST202" ? "Branch creation requires the latest database migration. Ask your administrator to apply it." : error.message);
     } else if (["create_staff", "reset_staff", "toggle_staff", "delete_staff"].includes(body.action)) {
       if (profile.role !== "super_admin") throw new Error("Super admin role required");
       if (body.target === user.id) throw new Error("You cannot delete, disable or reset your own account here.");
@@ -84,14 +88,15 @@ export async function POST(request: Request) {
       } else {
         const temporaryPassword = body.action === "reset_staff" ? randomBytes(18).toString("base64url") + "!a9" : undefined;
         if (body.action === "create_staff") {
-          if (!/^[a-z0-9_]{3,40}$/.test(body.staffId ?? "") || !["cashier","service_advisor","accessories","counter_sale","super_admin","security","team_leader"].includes(body.role) || typeof body.fullName !== "string" || !body.fullName.trim() || body.fullName.length > 100) throw new Error("Valid user ID, name and role required");
+          if (!/^[a-z0-9_]{3,40}$/.test(body.staffId ?? "") || !["cashier","service_advisor","accessories","counter_sale","super_admin","security","team_leader","accounts_head"].includes(body.role) || typeof body.fullName !== "string" || !body.fullName.trim() || body.fullName.length > 100) throw new Error("Valid user ID, name and role required");
         }
         const passwordHash = await hashPassword(temporaryPassword ?? body.password, body.action === "create_staff" ? 8 : 128);
         const { error } = await service.rpc("app_staff_account", {
           actor: user.id, operation: body.action, target: body.target ?? null, new_hash: passwordHash,
           login_id: body.staffId ?? null, name: body.fullName ?? null, role_name: body.role ?? null,
+          branch_id: body.branchId ?? null,
         });
-        if (error) throw error;
+        if (error) throw new Error(error.code === "PGRST202" ? "Branch-aware staff creation requires the latest database migration. Ask your administrator to apply it." : error.message);
         return json(temporaryPassword ? { temporaryPassword } : { ok: true });
       }
     } else throw new Error("Unknown action");

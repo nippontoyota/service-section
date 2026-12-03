@@ -1,5 +1,6 @@
-export type Role = "cashier" | "service_advisor" | "super_admin" | "security" | "team_leader" | "accessories" | "counter_sale";
-export type Staff = { id: string; staff_id: string; full_name: string; role: Role; active: boolean; must_change_password: boolean };
+export type Role = "cashier" | "service_advisor" | "super_admin" | "security" | "team_leader" | "accessories" | "counter_sale" | "accounts_head";
+export type Branch = { id: string; code: string; name: string };
+export type Staff = { id: string; staff_id: string; full_name: string; role: Role; active: boolean; must_change_password: boolean; branch_id: string | null };
 // Roles that upload bills, own drafts, and can raise their own credit/insurance requests.
 export const uploaderRoles: Role[] = ["service_advisor", "accessories", "counter_sale"];
 export const isUploaderRole = (role?: Role | string | null) => uploaderRoles.includes(role as Role);
@@ -33,7 +34,7 @@ export type DeskBill = {
 export type Payment = { payer?: "customer" | "insurer"; collection_id?: string | null; id: string; bill_id: string; amount_paise: number; method: string; transaction_id?: string | null; occurred_at: string; recorded_at: string; recorded_by: string | null; source: string; reversal_of: string | null; reason: string | null; is_archived?: boolean };
 export type Audit = { id: string; bill_id: string | null; actor_id: string | null; action: string; created_at: string; detail: Record<string, unknown> };
 export type DraftUpload = { id: string; original_filename: string; status: string; processing_error: string | null; bills: DeskBill[] };
-export type Snapshot = { drafts?: DraftUpload[]; bills: DeskBill[]; payments: Payment[]; staff: Staff[]; audit: Audit[]; as_of: string; schema_version?: number };
+export type Snapshot = { drafts?: DraftUpload[]; bills: DeskBill[]; payments: Payment[]; staff: Staff[]; audit: Audit[]; branches?: Branch[]; as_of: string; schema_version?: number };
 export type Metric = "paid" | "unpaid" | "pending";
 export const paymentMethods = ["Cash", "GPay", "Cheque", "Demand Draft", "Other"] as const;
 export function paymentMethod(method: unknown, other: unknown = "") {

@@ -10,14 +10,14 @@ export const demoAccounts = [
   { id: "demo-admin", staff_id: "admin01", full_name: "Centre Administrator", role: "super_admin", password: "AdminDemo!2026" },
 ] as const;
 export function freshDemo(): Snapshot {
-  const staff: Staff[] = demoAccounts.map(p => ({ id:p.id,staff_id:p.staff_id,full_name:p.full_name,role:p.role,active:true,must_change_password:false }));
+  const staff: Staff[] = demoAccounts.map(p => ({ id:p.id,staff_id:p.staff_id,full_name:p.full_name,role:p.role,active:true,must_change_password:false,branch_id:null }));
   return { bills:[],payments:[],staff,audit:[],as_of:new Date().toISOString(),schema_version:2 };
 }
 export function upgradeDemo(snapshot: Snapshot): Snapshot {
   if (snapshot.schema_version === 2) {
     const missing = demoAccounts.filter(a => !snapshot.staff.some(p => p.id === a.id));
     if (!missing.length) return snapshot;
-    return { ...snapshot, staff: [...snapshot.staff, ...missing.map(a => ({ id: a.id, staff_id: a.staff_id, full_name: a.full_name, role: a.role, active: true, must_change_password: false }))] };
+    return { ...snapshot, staff: [...snapshot.staff, ...missing.map(a => ({ id: a.id, staff_id: a.staff_id, full_name: a.full_name, role: a.role, active: true, must_change_password: false, branch_id: null }))] };
   }
   const next = structuredClone(snapshot);
   for (const b of next.bills) {

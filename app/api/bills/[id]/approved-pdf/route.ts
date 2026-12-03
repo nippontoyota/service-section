@@ -8,10 +8,12 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
   try {
     const { id } = await context.params;
     const { service, profile } = await requireStaff(request);
-    if (!['cashier', 'team_leader', 'service_advisor', 'accessories', 'counter_sale', 'super_admin'].includes(profile.role)) return new Response('Bill not accessible', { status: 403, headers });
+    if (!['cashier', 'team_leader', 'service_advisor', 'accessories', 'counter_sale', 'super_admin', 'accounts_head'].includes(profile.role)) return new Response('Bill not accessible', { status: 403, headers });
     // Revoked documents remain available to their uploader, TL and admin, with an explicit revoked stamp.
-    const { data: record, error } = await service.from('bills').select('*,settlement:settlement_cases(*),uploads!inner(storage_path,confirmed_at)').eq('id', id).single();
+    const { data: record, error } = await service.from('bills').select('*,settlement:settlement_cases(*),uploads!inner(storage_path,confirmed_at),uploader:profiles!bills_uploaded_by_fkey(branch_id)').eq('id', id).single();
     if (error || !record || (isUploaderRole(profile.role) && record.uploaded_by !== profile.id)) return new Response('Bill not accessible', { status: 404, headers });
+    const scopedToBranch = ['cashier', 'team_leader', 'accounts_head'].includes(profile.role) && !(profile.role === 'accounts_head' && profile.branch_id === null);
+    if (scopedToBranch && record.uploader?.branch_id !== profile.branch_id) return new Response('Bill not accessible', { status: 404, headers });
     const bill = record as DeskBill;
     const s = bill.settlement;
     if (!record.uploads.confirmed_at || s?.kind !== 'insurance' || !s.approved_name || !s.approved_at || !['approved', 'revoked'].includes(s.state || '')) return new Response('A recorded TL approval is required', { status: 409, headers });
