@@ -69,7 +69,8 @@ function invoiceReference(text: string) {
 }
 
 function cleanName(value: string) {
-  return value.replace(/^(?:Mr|Mrs|Ms|M\/s)\.?\s+/i, "").replace(/\s+/g, " ").trim();
+  // "Ms" without a period is ambiguous with company names starting "MS ..."; require the period for it.
+  return value.replace(/^(?:Mr|Mrs)\.?\s+|^Ms\.\s+|^M\/s\.?\s+/i, "").replace(/\s+/g, " ").trim();
 }
 
 export function customerContact(text: string) {
@@ -82,7 +83,7 @@ export function customerContact(text: string) {
 function parties(text: string) {
   const receiver = text.split(/Details of Receiver\s*\(Billed To\)\s*:?/i)[1]?.split(/Details of Consignee/i)[0] ?? "";
   const consignee = text.split(/Details of Consignee\s*\(Shipped To\)\s*:?/i)[1]?.split(/Place of Supply/i)[0] ?? "";
-  const named = (block: string) => block.match(/^(?:Mr|Mrs|Ms|M\/s)\.?[ \t]+[^\n]+/im)?.[0];
+  const named = (block: string) => block.match(/^(?:Mr|Mrs)\.?[ \t]+[^\n]+|^Ms\.[ \t]+[^\n]+|^M\/s\.?[ \t]+[^\n]+/im)?.[0];
   const receiverLines = receiver.split("\n").map(l => l.trim()).filter(l => l && !/\d|@|^(?:Mobile|Telephone|Fax|State|GSTIN|PAN|Policy|A\/C)\b/i.test(l));
   const amcBillTo = /AMC Service Note/i.test(text) ? text.match(/^([A-Z][A-Z &.]+)\s*\nBill To\b/m)?.[1] : "";
   const billedTo = cleanName(named(receiver) || receiverLines[0] || amcBillTo || customerName(text));
