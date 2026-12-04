@@ -215,9 +215,9 @@
 .sd-app td small.sd-bill-type{color:var(--sd-accent-ink)}
 .sd-preview .sd-bill-type{margin-bottom:6px}
 .sd-password-field{position:relative;display:block}
-.sd-login-card .sd-password-field input{padding-right:52px}
-.sd-login-card form .sd-password-toggle{position:absolute;right:4px;top:50%;transform:translateY(-50%);width:44px;min-height:44px;padding:0;border:0;background:transparent;color:var(--sd-muted)}
-.sd-login-card form .sd-password-toggle>svg{position:static}
+.sd-password-field input{padding-right:52px}
+.sd-password-field .sd-password-toggle{position:absolute;right:4px;top:50%;transform:translateY(-50%);width:44px;min-height:44px;padding:0;border:0;background:transparent;color:var(--sd-muted)}
+.sd-password-field .sd-password-toggle>svg{position:static}
 .sd-upload-queue{width:100%;min-width:0;display:grid;gap:10px}
 .sd-upload-file{display:flex;align-items:center;gap:12px;padding:8px 0;border-bottom:1px solid var(--sd-line);font-size:12px}
 .sd-upload-file>span{flex:1;min-width:0;overflow-wrap:anywhere}
