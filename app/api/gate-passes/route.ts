@@ -2,6 +2,7 @@ import { AuthenticationError, requireRole } from "@/lib/supabase-server";
 import { customerBillOrigin } from "@/lib/customer-bill-links";
 import { codeForGatePass, newGatePass, gateJson } from "@/lib/gate-pass-server";
 import { gateMessage } from "@/lib/gate-pass";
+import { qrCodeDataUrl } from "@/lib/qr-image";
 import { customerPhone, whatsappUrl } from "@/lib/whatsapp";
 export const runtime = "nodejs";
 export async function POST(request: Request) {
@@ -16,8 +17,8 @@ export async function POST(request: Request) {
   });
   if (error) return gateJson({ error: error.code === "P0001" ? error.message : "Gate pass could not be saved. Please retry." }, 503);
   if (data.error) return gateJson(data, 409);
-  const link = `${origin}/g/${codeForGatePass(data.id)}`;
-  return gateJson({ pass: data, link, whatsappUrl: whatsappUrl(phone, gateMessage(data, link)) });
+  const link = `${origin}/g/${codeForGatePass(data.id)}`, message = gateMessage(data, link);
+  return gateJson({ pass: data, link, message, qr: await qrCodeDataUrl(link), whatsappUrl: whatsappUrl(phone, message) });
  } catch (e) {
   return gateJson({ error: e instanceof Error ? e.message : "Gate pass could not be saved. Please retry." }, e instanceof AuthenticationError ? 401 : 400);
  }
