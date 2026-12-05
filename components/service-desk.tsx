@@ -468,15 +468,17 @@ export function ServiceDesk({ demo, ready, initial, initialError = "" }: { demo:
         setGateDocuments({});
         // Sending the QR as a web link puts it through whatever rendering quirks the
         // customer's browser/in-app-viewer has (dark-mode inversion and the like); sharing
-        // the PNG directly as an image sidesteps that entirely, so it's tried first. The Web
-        // Share file target is mobile-only in practice (desktop browsers essentially never
-        // have WhatsApp registered as a share target), so desktop staff get a clipboard copy
-        // instead -- paste directly into WhatsApp Web with Ctrl+V.
+        // the PNG directly as an image sidesteps that entirely, so it's tried first. The image
+        // is sent alone -- no caption/link/text -- so there's nothing for a cashier to notice
+        // or strip out before pressing Send. The Web Share file target is mobile-only in
+        // practice (desktop browsers essentially never have WhatsApp registered as a share
+        // target), so desktop staff get a clipboard copy instead -- paste directly into
+        // WhatsApp Web (which opens with an empty compose box) with Ctrl+V.
         const file = dataUrlToFile(result.qr, `gate-pass-${result.pass.number || "pass"}.png`);
         let shared = false, copied = false;
         try {
           if (typeof navigator.canShare === "function" && navigator.canShare({ files: [file] })) {
-            await navigator.share({ files: [file], text: result.message });
+            await navigator.share({ files: [file] });
             shared = true;
             popup?.close();
           }

@@ -74,8 +74,9 @@ export function whatsappMessage(bills: { bill: MessageBill; link?: string }[], a
   ].join("\n\n");
 }
 
-export function whatsappUrl(phone: string, message: string) {
-  return `https://wa.me/${customerPhone(phone).slice(1)}?text=${encodeURIComponent(message)}`;
+export function whatsappUrl(phone: string, message = "") {
+  const base = `https://wa.me/${customerPhone(phone).slice(1)}`;
+  return message ? `${base}?text=${encodeURIComponent(message)}` : base;
 }
 
 export type BillAttachment = { billId: string; filename: string; url: string };

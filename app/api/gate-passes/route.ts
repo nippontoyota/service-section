@@ -18,7 +18,8 @@ export async function POST(request: Request) {
   if (error) return gateJson({ error: error.code === "P0001" ? error.message : "Gate pass could not be saved. Please retry." }, 503);
   if (data.error) return gateJson(data, 409);
   const link = `${origin}/g/${codeForGatePass(data.id)}`, message = gateMessage(data, link);
-  return gateJson({ pass: data, link, message, qr: await qrCodeDataUrl(link), whatsappUrl: whatsappUrl(phone, message) });
+  // Larger than the printed pass's QR (480) -- this one is viewed full-screen on a phone, not on an A5 printout.
+  return gateJson({ pass: data, link, message, qr: await qrCodeDataUrl(link, 960), whatsappUrl: whatsappUrl(phone) });
  } catch (e) {
   return gateJson({ error: e instanceof Error ? e.message : "Gate pass could not be saved. Please retry." }, e instanceof AuthenticationError ? 401 : 400);
  }
