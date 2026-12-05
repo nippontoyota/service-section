@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { gatePassDocument } from "@/lib/gate-pass-document";
-import QRCode from "qrcode";
+import { qrCodeDataUrl } from "@/lib/qr-image";
 import { createServiceClient } from "@/lib/supabase-server";
 import { customerBillOrigin, hashBillCode } from "@/lib/customer-bill-links";
 import { gateCodePattern, gatePrivateHeaders, type GatePass } from "@/lib/gate-pass";
@@ -15,7 +15,7 @@ export async function GET(request: Request, context: { params: Promise<{ code: s
    const { data, error } = await createServiceClient().rpc("app_public_gate_pass", { pass_hash: hashBillCode(code) });
    if (error || !data) throw new Error();
    pass = data;
-   if (pass.id) qr = await QRCode.toDataURL(`${customerBillOrigin()}/g/${code}`, { width: 480, margin: 4, errorCorrectionLevel: "M" });
+   if (pass.id) qr = await qrCodeDataUrl(`${customerBillOrigin()}/g/${code}`);
   }
   if (pass.status === "Invalid") status = 404;
  } catch { failure = "Unable to verify—retry"; status = 503; }
