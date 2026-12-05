@@ -464,20 +464,30 @@ export function ServiceDesk({ demo, ready, initial, initialError = "" }: { demo:
         setGateDocuments({});
         // Sending the QR as a web link puts it through whatever rendering quirks the
         // customer's browser/in-app-viewer has (dark-mode inversion and the like); sharing
-        // the PNG directly as an image sidesteps that entirely, so it's tried first.
-        let shareAttempted = false, shared = false;
+        // the PNG directly as an image sidesteps that entirely, so it's tried first. The Web
+        // Share file target is mobile-only in practice (desktop browsers essentially never
+        // have WhatsApp registered as a share target), so desktop staff get a clipboard copy
+        // instead -- paste directly into WhatsApp Web with Ctrl+V.
+        const file = dataUrlToFile(result.qr, `gate-pass-${result.pass.number || "pass"}.png`);
+        let shared = false, copied = false;
         try {
-          const file = dataUrlToFile(result.qr, `gate-pass-${result.pass.number || "pass"}.png`);
           if (typeof navigator.canShare === "function" && navigator.canShare({ files: [file] })) {
-            shareAttempted = true;
+            await navigator.share({ files: [file], text: result.message });
+            shared = true;
             popup?.close();
-            try { await navigator.share({ files: [file], text: result.message }); shared = true; }
-            catch (e) { if ((e as Error)?.name !== "AbortError") shareAttempted = false; }
           }
-        } catch { /* Web Share unsupported or blocked; fall through to the link flow below. */ }
-        if (!shareAttempted) { try { if (popup && !popup.closed) popup.location.replace(result.whatsappUrl); } catch { popup?.close(); } }
-        setNotice(shared ? "Gate pass image shared." : shareAttempted
-          ? "Sharing cancelled. Use the WhatsApp icon below, or download the QR image to send it yourself."
+        } catch { /* unsupported, blocked, or cancelled -- fall through */ }
+        if (!shared) {
+          try {
+            if (typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
+              await navigator.clipboard.write([new ClipboardItem({ "image/png": file })]);
+              copied = true;
+            }
+          } catch { /* clipboard unsupported or blocked */ }
+          try { if (popup && !popup.closed) popup.location.replace(result.whatsappUrl); } catch { popup?.close(); }
+        }
+        setNotice(shared ? "Gate pass image shared." : copied
+          ? "QR image copied. In the WhatsApp chat that just opened, press Ctrl+V (or Cmd+V) in the message box to attach it, then press Send."
           : "Gate pass saved. Press Send in WhatsApp. If it did not open, use the WhatsApp icon below, or download the QR image to attach it yourself. Reissuing an active pass preserves its QR and expiry.");
       } catch (e) { popup?.close(); throw e; }
     }, "Issuing gate pass…", "Gate pass ready", "fullscreen");
