@@ -484,10 +484,16 @@ export function ServiceDesk({ demo, ready, initial, initialError = "" }: { demo:
         if (!shared) {
           try {
             if (typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
+              window.focus(); // focus can be lost again during the awaits above; reclaim it right before the write
               await navigator.clipboard.write([new ClipboardItem({ "image/png": file })]);
               copied = true;
             }
-          } catch { /* clipboard unsupported or blocked */ }
+          } catch {
+            // If the write failed, a previous bill's QR may still be sitting in the clipboard --
+            // pasting that would silently hand out the WRONG vehicle's pass. Overwrite it so a
+            // mistaken paste comes up empty instead of looking like a valid (but wrong) QR.
+            try { await navigator.clipboard.writeText(""); } catch { /* ignore */ }
+          }
           try { if (popup && !popup.closed) popup.location.replace(result.whatsappUrl); } catch { popup?.close(); }
         }
         setNotice(shared ? "Gate pass image shared." : copied
