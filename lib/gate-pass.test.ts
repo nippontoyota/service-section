@@ -18,6 +18,12 @@ test("unguessable reproducible pass codes store only a hash and reject altered l
  assert.ok(image.startsWith("data:image/png;base64,"));
  const message = gateMessage({ status: "Valid", customerName: "Customer", vehicle: "KL01AB1234", expiresAt: "2026-11-15T00:00:00Z" });
  assert.ok(!message.includes(link)); assert.ok(!message.includes("http")); assert.ok(message.includes("one exit")); assert.ok(message.includes("KL01AB1234")); assert.ok(message.includes("Nippon Bill"));
+ const multiJobMessage = gateMessage({ status: "Valid", customerName: "Customer", vehicle: "KL01AB1234", expiresAt: "2026-11-15T00:00:00Z", documents: [
+  { billId: "a", invoiceNumber: "INV-1", invoiceDate: "2026-11-14", jobNumber: "RO-1", jobDate: "2026-11-14" },
+  { billId: "b", invoiceNumber: "INV-2", invoiceDate: "2026-11-15", jobNumber: null, jobDate: null },
+ ] });
+ assert.ok(multiJobMessage.includes("R.O./W.O. No.: RO-1")); assert.ok(multiJobMessage.includes("R.O./W.O. No.: Not provided"));
+ assert.equal(multiJobMessage.match(/R\.O\.\/W\.O\. No\./g)?.length, 2);
  process.env.GATE_PASS_SIGNING_SECRET = "short";
  assert.throws(() => newGatePass(), /not configured/);
 });
