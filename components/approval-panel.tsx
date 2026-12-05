@@ -17,6 +17,7 @@ export function ApprovalPanel({ bill, snapshot, actor, busy, onSubmit, demo = fa
     responsibleStaffId: actor.id, responsibleStaff: actor.full_name,
     contactPerson: kind === 'insurance' ? '' : bill.customer_name, contactNumber: kind === 'insurance' ? '' : bill.customer_phone || bill.field_confidence?.document?.customerPhone || '',
     insurer: isWarrantyClaim || /insur|assurance/i.test(bill.field_confidence?.document?.billedTo || '') ? bill.field_confidence?.document?.billedTo : '',
+    dueDate: indiaDate(),
     ...s?.details,
   });
   const related = snapshot.bills.filter(b => s && !s.revoked ? b.settlement?.id === s.id : b.uploaded_by === actor.id && b.amount_paise !== null && !b.gate_completed && (!b.settlement || b.settlement.revoked) && (!collected(b, snapshot.payments) || b.settlement?.revoked) && customerKey(b) === customerKey(bill) && (b.id === bill.id || (vehicleKey(bill.vehicle_no_display) && vehicleKey(b.vehicle_no_display) === vehicleKey(bill.vehicle_no_display))));
