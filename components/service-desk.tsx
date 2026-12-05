@@ -468,15 +468,18 @@ export function ServiceDesk({ demo, ready, initial, initialError = "" }: { demo:
         setGateDocuments({});
         // Sending the QR as a web link puts it through whatever rendering quirks the
         // customer's browser/in-app-viewer has (dark-mode inversion and the like); sharing
-        // the PNG directly as an image sidesteps that entirely, so it's tried first. The image
-        // is sent alone -- no caption/link/text -- so there's nothing for a cashier to notice
-        // or strip out before pressing Send. The Web Share file target is mobile-only in
+        // the PNG directly as an image sidesteps that entirely, so it's tried first, sent
+        // alone with no caption/link/text. The Web Share file target is mobile-only in
         // practice (desktop browsers essentially never have WhatsApp registered as a share
-        // target), so desktop staff get a clipboard copy instead -- paste directly into
-        // WhatsApp Web (which opens with an empty compose box) with Ctrl+V.
-        const file = dataUrlToFile(result.qr, `gate-pass-${result.pass.number || "pass"}.png`);
-        let shared = false, copied = false;
+        // target). The Clipboard API only allows writing non-text data within a short window
+        // of a real user click (transient activation) -- doing that write automatically here,
+        // after the fetch above and this share attempt, routinely missed that window and
+        // silently failed, leaving whatever was previously on the clipboard (another bill's
+        // QR, or anything else the cashier had copied) to be pasted instead. copyGateQr below
+        // is a separate action tied to its own button click so it always has a fresh window.
+        let shared = false;
         try {
+          const file = dataUrlToFile(result.qr, `gate-pass-${result.pass.number || "pass"}.png`);
           if (typeof navigator.canShare === "function" && navigator.canShare({ files: [file] })) {
             await navigator.share({ files: [file] });
             shared = true;
@@ -484,25 +487,26 @@ export function ServiceDesk({ demo, ready, initial, initialError = "" }: { demo:
           }
         } catch { /* unsupported, blocked, or cancelled -- fall through */ }
         if (!shared) {
-          try {
-            if (typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
-              window.focus(); // focus can be lost again during the awaits above; reclaim it right before the write
-              await navigator.clipboard.write([new ClipboardItem({ "image/png": file })]);
-              copied = true;
-            }
-          } catch {
-            // If the write failed, a previous bill's QR may still be sitting in the clipboard --
-            // pasting that would silently hand out the WRONG vehicle's pass. Overwrite it so a
-            // mistaken paste comes up empty instead of looking like a valid (but wrong) QR.
-            try { await navigator.clipboard.writeText(""); } catch { /* ignore */ }
-          }
           try { if (popup && !popup.closed) popup.location.replace(result.whatsappUrl); } catch { popup?.close(); }
         }
-        setNotice(shared ? "Gate pass image shared." : copied
-          ? "QR image copied. In the WhatsApp chat that just opened, press Ctrl+V (or Cmd+V) in the message box to attach it, then press Send."
-          : "Gate pass saved. Press Send in WhatsApp. If it did not open, use the WhatsApp icon below, or download the QR image to attach it yourself. Reissuing an active pass preserves its QR and expiry.");
+        setNotice(shared ? "Gate pass image shared."
+          : "Gate pass ready. Press \"Copy QR image\" below, then switch to the WhatsApp chat that just opened, paste (Ctrl+V or Cmd+V), and press Send.");
       } catch (e) { popup?.close(); throw e; }
     }, "Issuing gate pass…", "Gate pass ready", "fullscreen");
+  }
+  async function copyGateQr(bill: DeskBill) {
+    const dataUrl = gateQr[bill.id];
+    if (!dataUrl) return;
+    try {
+      if (typeof ClipboardItem === "undefined" || !navigator.clipboard?.write) throw new Error("Clipboard image copy is not supported in this browser");
+      const file = dataUrlToFile(dataUrl, `gate-pass-${bill.id}.png`);
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": file })]);
+      setNotice("QR image copied. Switch to the WhatsApp chat and press Ctrl+V (or Cmd+V), then press Send.");
+    } catch {
+      // Never leave a different bill's QR silently sitting in the clipboard to be pasted by mistake.
+      try { await navigator.clipboard.writeText(""); } catch { /* ignore */ }
+      setNotice('Could not copy the QR image in this browser. Use "Download QR image" below and attach it manually instead.');
+    }
   }
   async function submit(only?: UploadFile) {
     if (batchLock.current || feedback.lock.current || uncertain.current || !profile) return;
@@ -809,7 +813,7 @@ export function ServiceDesk({ demo, ready, initial, initialError = "" }: { demo:
       </section>}
       {["cashier", "super_admin"].includes(profile.role) && selected.uploads?.confirmed_at && !isSupportingNote(selected) && <SettlementPanel key={selected.id} bill={selected} snapshot={data} actor={profile} busy={busy || needsRefresh} onSubmit={action} onOpenBill={selectBill} compact={compactCashier}/>}
       {profile.role === "cashier" && cashierAccessible(selected) && selected.amount_paise === 0 && !isPaid(selected, data.payments) && <button disabled={busy} onClick={() => void action({ action: "collect", target: selected.id, method: "Cash" })}>Clear zero-value invoice</button>}
-      {profile.role === "cashier" && selected.uploads?.confirmed_at && !selected.gate_completed && (compactCashier || releaseCleared(selected, data.payments)) && <section className="sd-related"><h3>Vehicle gate pass</h3>{compactCashier && !releaseCleared(selected, data.payments) && <small>Accept the TL approval and collect any required customer payment to issue the pass.</small>}{!compactCashier && <p>All submitted bills for this customer and vehicle must be paid or covered by a recorded release arrangement.</p>}<details className="sd-disclosure" open={compactCashier ? undefined : true}><summary>Gate-pass document details</summary>{sameVehicleBills(selected, data.bills).filter(b => !b.gate_completed).map(b => <div className="sd-gate-fields" key={b.id}><label>R.O./W.O. No. · {b.invoice_reference}<input maxLength={100} disabled={busy} value={gateDocuments[b.id]?.jobNumber ?? b.job_card_reference ?? ""} onChange={e => setGateDocuments(current => ({ ...current, [b.id]: { jobNumber: e.target.value, jobDate: current[b.id]?.jobDate || "" } }))}/></label><label>R.O./W.O. date<input type="date" disabled={busy} value={gateDocuments[b.id]?.jobDate || ""} onChange={e => setGateDocuments(current => ({ ...current, [b.id]: { jobNumber: current[b.id]?.jobNumber ?? b.job_card_reference ?? "", jobDate: e.target.value } }))}/></label></div>)}</details><label><span className="sd-whatsapp-label"><WhatsAppIcon/>Customer WhatsApp number</span><input type="tel" autoComplete="off" placeholder="Enter customer WhatsApp number" maxLength={40} disabled={busy} value={phoneFor(selected)} onChange={e => { setPhones(current => ({ ...current, [selected.id]: e.target.value })); setGateLinks(current => ({ ...current, [selected.id]: "" })); setGateQr(current => ({ ...current, [selected.id]: "" })); }}/></label><div className="sd-actions"><button className="sd-primary" disabled={demo || busy || needsRefresh || !releaseCleared(selected, data.payments)} onClick={() => issueGatePass(selected)}><WhatsAppIcon/>Issue gate pass</button>{gatePages[selected.id] && <a className="sd-secondary" href={gatePages[selected.id]} target="_blank" rel="noreferrer">View / print gate pass</a>}{gateQr[selected.id] && <a className="sd-secondary" href={gateQr[selected.id]} download={`gate-pass-${selected.id}.png`}>Download QR image</a>}{gateLinks[selected.id] && <a className="sd-whatsapp-action" href={gateLinks[selected.id]} target="_blank" rel="noreferrer" aria-label="Open gate pass in WhatsApp"><WhatsAppIcon/></a>}</div></section>}
+      {profile.role === "cashier" && selected.uploads?.confirmed_at && !selected.gate_completed && (compactCashier || releaseCleared(selected, data.payments)) && <section className="sd-related"><h3>Vehicle gate pass</h3>{compactCashier && !releaseCleared(selected, data.payments) && <small>Accept the TL approval and collect any required customer payment to issue the pass.</small>}{!compactCashier && <p>All submitted bills for this customer and vehicle must be paid or covered by a recorded release arrangement.</p>}<details className="sd-disclosure" open={compactCashier ? undefined : true}><summary>Gate-pass document details</summary>{sameVehicleBills(selected, data.bills).filter(b => !b.gate_completed).map(b => <div className="sd-gate-fields" key={b.id}><label>R.O./W.O. No. · {b.invoice_reference}<input maxLength={100} disabled={busy} value={gateDocuments[b.id]?.jobNumber ?? b.job_card_reference ?? ""} onChange={e => setGateDocuments(current => ({ ...current, [b.id]: { jobNumber: e.target.value, jobDate: current[b.id]?.jobDate || "" } }))}/></label><label>R.O./W.O. date<input type="date" disabled={busy} value={gateDocuments[b.id]?.jobDate || ""} onChange={e => setGateDocuments(current => ({ ...current, [b.id]: { jobNumber: current[b.id]?.jobNumber ?? b.job_card_reference ?? "", jobDate: e.target.value } }))}/></label></div>)}</details><label><span className="sd-whatsapp-label"><WhatsAppIcon/>Customer WhatsApp number</span><input type="tel" autoComplete="off" placeholder="Enter customer WhatsApp number" maxLength={40} disabled={busy} value={phoneFor(selected)} onChange={e => { setPhones(current => ({ ...current, [selected.id]: e.target.value })); setGateLinks(current => ({ ...current, [selected.id]: "" })); setGateQr(current => ({ ...current, [selected.id]: "" })); }}/></label><div className="sd-actions"><button className="sd-primary" disabled={demo || busy || needsRefresh || !releaseCleared(selected, data.payments)} onClick={() => issueGatePass(selected)}><WhatsAppIcon/>Issue gate pass</button>{gatePages[selected.id] && <a className="sd-secondary" href={gatePages[selected.id]} target="_blank" rel="noreferrer">View / print gate pass</a>}{gateQr[selected.id] && <button type="button" className="sd-secondary" onClick={() => void copyGateQr(selected)}>Copy QR image</button>}{gateQr[selected.id] && <a className="sd-secondary" href={gateQr[selected.id]} download={`gate-pass-${selected.id}.png`}>Download QR image</a>}{gateLinks[selected.id] && <a className="sd-whatsapp-action" href={gateLinks[selected.id]} target="_blank" rel="noreferrer" aria-label="Open gate pass in WhatsApp"><WhatsAppIcon/></a>}</div></section>}
       {selected.gate_completed && <p className="sd-muted">Vehicle exit already recorded for this bill.</p>}
       {!compactBill && <><h3>Collection history</h3>{data.payments.filter(p => p.bill_id === selected.id && !p.is_archived).map(p => <div className="sd-payment" key={p.id}><div><strong>{money(p.amount_paise)}</strong><small>{dateTime(p.occurred_at)} · {person(p.recorded_by)} · {p.method} · {p.source !== "reversal" ? (p.payer === "insurer" ? "Insurer collection" : "Customer collection") : "Collection reversed"}</small>{p.transaction_id && <small>{paymentReferenceLabel(p.method) || "Transaction ID"}: {p.transaction_id}</small>}{p.collection_id && <small>Collection: {p.collection_id}</small>}{p.reason && <p>{p.reason}</p>}</div>{profile.role === "super_admin" && p.source !== "reversal" && !data.payments.some(r => r.reversal_of === p.id) && <button disabled={busy} onClick={() => { const reason = window.prompt("Why is this payment entry incorrect? This is a correction, not a customer refund."); if (reason) void action({ action: "reverse", target: p.id, reason }); }}>Reverse entry</button>}</div>)}
       {!isSupportingNote(selected) && !data.payments.some(p => p.bill_id === selected.id && !p.is_archived) && <p className="sd-muted">No collection recorded. An invoice alone does not confirm payment.</p>}
