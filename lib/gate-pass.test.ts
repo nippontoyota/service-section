@@ -16,8 +16,8 @@ test("unguessable reproducible pass codes store only a hash and reject altered l
  for (const value of [pass.code, link + "/", link + "?foo=1", link + "#x", link.replace("https:", "http:"), link.replace("billdesk.example", "evil.example"), link.replace("/g/", "/b/"), link.replace("https://", "https://staff:pass@")]) assert.equal(gateCodeFromLink(value, origin), null);
  const image = await QRCode.toDataURL(link, { width: 360, margin: 4 });
  assert.ok(image.startsWith("data:image/png;base64,"));
- const message = gateMessage({ status: "Valid", customerName: "Customer", vehicle: "KL01AB1234", expiresAt: "2026-11-15T00:00:00Z" }, link);
- assert.ok(message.includes(link)); assert.ok(message.includes("one exit")); assert.ok(message.includes("KL01AB1234"));
+ const message = gateMessage({ status: "Valid", customerName: "Customer", vehicle: "KL01AB1234", expiresAt: "2026-11-15T00:00:00Z" });
+ assert.ok(!message.includes(link)); assert.ok(!message.includes("http")); assert.ok(message.includes("one exit")); assert.ok(message.includes("KL01AB1234")); assert.ok(message.includes("Nippon Bill"));
  process.env.GATE_PASS_SIGNING_SECRET = "short";
  assert.throws(() => newGatePass(), /not configured/);
 });

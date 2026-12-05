@@ -468,20 +468,21 @@ export function ServiceDesk({ demo, ready, initial, initialError = "" }: { demo:
         setGateDocuments({});
         // Sending the QR as a web link puts it through whatever rendering quirks the
         // customer's browser/in-app-viewer has (dark-mode inversion and the like); sharing
-        // the PNG directly as an image sidesteps that entirely, so it's tried first, sent
-        // alone with no caption/link/text. The Web Share file target is mobile-only in
-        // practice (desktop browsers essentially never have WhatsApp registered as a share
-        // target). The Clipboard API only allows writing non-text data within a short window
-        // of a real user click (transient activation) -- doing that write automatically here,
-        // after the fetch above and this share attempt, routinely missed that window and
-        // silently failed, leaving whatever was previously on the clipboard (another bill's
-        // QR, or anything else the cashier had copied) to be pasted instead. copyGateQr below
-        // is a separate action tied to its own button click so it always has a fresh window.
+        // the PNG directly as an image sidesteps that entirely, so it's tried first, alongside
+        // the pass message (customer name, vehicle, expiry) but with no link in it. The Web
+        // Share file target is mobile-only in practice (desktop browsers essentially never
+        // have WhatsApp registered as a share target). The Clipboard API only allows writing
+        // non-text data within a short window of a real user click (transient activation) --
+        // doing that write automatically here, after the fetch above and this share attempt,
+        // routinely missed that window and silently failed, leaving whatever was previously on
+        // the clipboard (another bill's QR, or anything else the cashier had copied) to be
+        // pasted instead. copyGateQr below is a separate action tied to its own button click so
+        // it always has a fresh window.
         let shared = false;
         try {
           const file = dataUrlToFile(result.qr, `gate-pass-${result.pass.number || "pass"}.png`);
           if (typeof navigator.canShare === "function" && navigator.canShare({ files: [file] })) {
-            await navigator.share({ files: [file] });
+            await navigator.share({ files: [file], text: result.message });
             shared = true;
             popup?.close();
           }
@@ -490,7 +491,7 @@ export function ServiceDesk({ demo, ready, initial, initialError = "" }: { demo:
           try { if (popup && !popup.closed) popup.location.replace(result.whatsappUrl); } catch { popup?.close(); }
         }
         setNotice(shared ? "Gate pass image shared."
-          : "Gate pass ready. Press \"Copy QR image\" below, then switch to the WhatsApp chat that just opened, paste (Ctrl+V or Cmd+V), and press Send.");
+          : "Gate pass ready. Press \"Copy QR image\" below, then switch to the WhatsApp chat that just opened (with the pass message already filled in), paste the image (Ctrl+V or Cmd+V), and press Send.");
       } catch (e) { popup?.close(); throw e; }
     }, "Issuing gate pass…", "Gate pass ready", "fullscreen");
   }

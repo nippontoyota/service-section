@@ -20,6 +20,6 @@ export function gateCodeFromLink(value: string, origin: string) {
   return code;
  } catch { return null; }
 }
-export function gateMessage(pass: GatePass, link: string) {
- return `Hello ${pass.customerName}, your BillDesk gate pass for vehicle ${pass.vehicle} is ready.\n\n${link}\n\nShow the QR code to security before leaving. This pass allows one exit and expires at ${new Date(pass.expiresAt!).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" })} IST. Security will verify your vehicle and confirm exit.`;
+export function gateMessage(pass: GatePass) {
+ return `Hello ${pass.customerName}, your Nippon Bill gate pass for vehicle ${pass.vehicle} is ready.\n\nShow the QR code to security before leaving. This pass allows one exit and expires at ${new Date(pass.expiresAt!).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" })} IST. Security will verify your vehicle and confirm exit.`;
 }
