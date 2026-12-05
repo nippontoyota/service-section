@@ -431,6 +431,10 @@ export function ServiceDesk({ demo, ready, initial, initialError = "" }: { demo:
     try {
       const popup = window.open("about:blank", "_blank");
       if (popup) { popup.opener = null; popup.document.title = "Preparing WhatsApp"; popup.document.body.textContent = "Preparing your message…"; }
+      // Opening a new tab hands it focus; reclaim it immediately so the async Clipboard
+      // API (used later, after the server round trip) still finds this document focused --
+      // without this, navigator.clipboard.write() silently rejects with "Document is not focused."
+      window.focus();
       return popup;
     } catch { return null; }
   }
