@@ -28,6 +28,11 @@ export type ExtractedBill = {
 
 const VIN = /\b[A-HJ-NPR-Z0-9]{17}\b/i;
 const VEHICLE = /\b[A-Z]{2}[\s.\-]?\d{1,2}[\s.\-]?[A-Z]{1,3}[\s.\-]?\d{1,4}\b/i;
+// A vehicle awaiting its permanent plate carries a dealer-issued temporary
+// registration instead, e.g. "T1126KL8166U" -- nothing like a normal plate,
+// so it needs its own pattern: T, digits, state code, digits, optional letter.
+const TEMP_VEHICLE = /\bT\d{3,5}[A-Z]{2}\d{3,5}[A-Z]?\b/i;
+const VEHICLE_OR_TEMP = new RegExp(`(?:${VEHICLE.source})|(?:${TEMP_VEHICLE.source})`, "i");
 
 function normalized(value: string) {
   return value.toUpperCase().replace(/[^A-Z0-9]/g, "");
@@ -178,7 +183,7 @@ export async function extractBills(data: Uint8Array) {
     const labelledVin = labelledValue(text, ["VIN", "chassis\\s*(?:no|number)"], VIN);
     const joinedVin = text.replace(/\b([A-HJ-NPR-Z0-9]{16})\s*\n\s*([A-HJ-NPR-Z0-9])\b/g, "$1$2");
     const genericVin = joinedVin.match(VIN)?.[0] ?? "";
-    const labelledVehicle = labelledValue(text, ["vehicle\\s*(?:no|number)", "registration\\s*(?:no|number)", "reg\\.?\\s*no"], VEHICLE);
+    const labelledVehicle = labelledValue(text, ["vehicle\\s*(?:no|number)", "registration\\s*(?:no|number)", "reg\\.?\\s*no"], VEHICLE_OR_TEMP);
     const genericVehicle = text.match(VEHICLE)?.[0] ?? "";
     const party = parties(text);
     const name = party.customerName;

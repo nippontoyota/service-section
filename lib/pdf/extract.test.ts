@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { existsSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
+import { PDFDocument, StandardFonts } from "pdf-lib";
 import { extractBills, extractedBillFields } from "./extract";
 import { billType, customerKey, groupCustomers, isSupportingNote, report, type DeskBill } from "../desk";
 import { freshDemo } from "../desk-demo";
@@ -61,6 +62,16 @@ for (const [file, invoice, pages, amount, date, customer, name, vehicle, job, ty
     assert.deepEqual(b.paymentEvidence, [], "Cash headings / filenames cannot record collections");
   });
 }
+
+test("A dealer-issued temporary registration is read as the vehicle number", async () => {
+  const doc = await PDFDocument.create();
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const page = doc.addPage([500, 700]);
+  page.drawText("Warranty Repair Note : BSK26-02634 Reg. No.T1126KL8166U", { font, size: 12, x: 20, y: 650 });
+  const result = await extractBills(await doc.save());
+  assert.equal(result.bills[0].vehicleNo, "T1126KL8166U");
+  assert.equal(result.bills[0].confidence.vehicleNo, "high");
+});
 
 test("Shared owner IDs link service and coverage documents without grouping providers together", {
   skip: samples.length === 0 || !samples.every(([file]) => existsSync("bills/" + file)),
