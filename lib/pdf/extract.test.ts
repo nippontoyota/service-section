@@ -73,6 +73,33 @@ test("A dealer-issued temporary registration is read as the vehicle number", asy
   assert.equal(result.bills[0].confidence.vehicleNo, "high");
 });
 
+test("Accessories tax invoice template reads the detached customer name, repair order and Total Parts and Labour", async () => {
+  const doc = await PDFDocument.create();
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const page = doc.addPage([500, 700]);
+  const lines = [
+    "TAX INVOICE",
+    "Repair Order No. 731 Invoice No. ACC/26-27/725",
+    "Invoice Date 08-12-2026",
+    "Customer Name",
+    "Customer Add.",
+    // The Regn. No. value is run onto the customer-name line ahead of the name itself.
+    "50492 SASI O T",
+    "Parts Details",
+    "Parts Total 27942.32",
+    "Total Parts and Labour 27942",
+  ];
+  let y = 650;
+  for (const line of lines) { page.drawText(line, { font, size: 12, x: 20, y }); y -= 20; }
+  const result = await extractBills(await doc.save());
+  const bill = result.bills[0];
+  assert.equal(bill.customerName, "SASI O T");
+  assert.equal(bill.document.billedTo, "SASI O T");
+  assert.equal(bill.jobCardReference, "731");
+  assert.equal(bill.amountPaise, 2794200);
+  assert.deepEqual(bill.extractionIssues, []);
+});
+
 test("Shared owner IDs link service and coverage documents without grouping providers together", {
   skip: samples.length === 0 || !samples.every(([file]) => existsSync("bills/" + file)),
 }, async () => {

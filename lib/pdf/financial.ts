@@ -16,7 +16,7 @@ function isoDate(raw: string) {
 }
 export function financialFields(text: string) {
   const issues: string[] = [];
-  const amounts = [...text.matchAll(/\b(?:grand\s*total|g\.?\s*total|total\s+amount\s+after\s+tax|net\s+(?:amount\s+)?payable|invoice\s+total)\s*[:₹.]?\s*(?:INR|Rs\.?)?\s*([\d,]+(?:\.\d{1,2})?)(?![\d.])/gi)];
+  const amounts = [...text.matchAll(/\b(?:grand\s*total|g\.?\s*total|total\s+amount\s+after\s+tax|net\s+(?:amount\s+)?payable|invoice\s+total|total\s+parts\s+and\s+labour)\s*[:₹.]?\s*(?:INR|Rs\.?)?\s*([\d,]+(?:\.\d{1,2})?)(?![\d.])/gi)];
   const values = [...new Set(amounts.map(m => paise(m[1])).filter(v => v !== null))];
   const amountPaise = values.length === 1 ? values[0] : null;
   if (amountPaise === null) issues.push(values.length > 1 ? "Conflicting invoice totals. Upload a corrected PDF." : "Invoice total could not be read. Upload a digital PDF with a labelled grand total.");

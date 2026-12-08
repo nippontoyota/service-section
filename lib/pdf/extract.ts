@@ -55,8 +55,9 @@ function customerName(text: string) {
     const vehicle = line.match(VEHICLE);
     if (vehicle && vehicle.index && /^[A-Z .]+$/.test(line.slice(0,vehicle.index).trim())) return line.slice(0,vehicle.index).trim();
   }
-  // Accessory invoice template: the detached customer-name value precedes Parts Details.
-  if (/Customer Name\s*\nCustomer Add\./i.test(text)) return text.match(/\n([A-Z][A-Z &.]+)\s*\nParts Details/i)?.[1] ?? "";
+  // Accessory invoice template: the detached customer-name value precedes Parts Details,
+  // sometimes with the Regn. No. value run onto the same line first (e.g. "50492\tSASI O T").
+  if (/Customer Name\s*\nCustomer Add\./i.test(text)) return text.match(/\n(?:\d+[\t ]*)?([A-Z][A-Z &.]*)\s*\nParts Details/i)?.[1] ?? "";
   return "";
 }
 
@@ -191,7 +192,7 @@ export async function extractBills(data: Uint8Array) {
     const vehicleNo = (labelledVehicle || genericVehicle).toUpperCase().trim();
 
     const invoice = invoiceReference(text);
-    const job = reference(text, /job\s*card\s*(?:no|number)?/i) || text.match(/\b(?:GSJ|BPJ)\d{2}-\d{4,8}\b/i)?.[0] || "";
+    const job = reference(text, /job\s*card\s*(?:no|number)?/i) || text.match(/\b(?:GSJ|BPJ)\d{2}-\d{4,8}\b/i)?.[0] || reference(text, /repair\s*order\s*(?:no\.?|number)?/i) || "";
     const document = { ...documentDetails(text, invoice, job, party.billedTo), customerPhone: customerContact(text) };
     const financial = financialFields(text);
     if (["warranty_note", "amc_note"].includes(document.kind) && financial.amountPaise === null && !financial.amountEvidence) {
