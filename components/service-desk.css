@@ -153,6 +153,8 @@
 .sd-pdf iframe{width:100%;height:520px;border:1px solid var(--sd-line);border-radius:8px}
 .sd-payment{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:16px 0;border-bottom:1px solid var(--sd-line);font-size:13px}
 .sd-payment strong{display:block;margin-bottom:6px}
+.sd-app .sd-bill-section-heading td{padding:12px 20px;background:var(--sd-ink);color:#fff;font-weight:600;text-transform:uppercase;font-size:11px;letter-spacing:.04em}
+.sd-bill-section-heading td span{margin-left:10px;opacity:.75;font-weight:400;text-transform:none}
 .sd-app .sd-customer-group td{padding:0;background:var(--sd-subtle);border-bottom:1px solid var(--sd-line)}
 .sd-ledger .sd-customer-group button{width:100%;justify-content:flex-start!important;border:0!important;border-radius:0!important;padding:13px 20px!important;background:transparent!important;text-align:left}
 .sd-ledger .sd-customer-group button>span{font-size:10px;color:var(--sd-muted);font-weight:400}
