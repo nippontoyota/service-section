@@ -20,9 +20,10 @@ import { cashierRows, demoSettlement, normalizeSettlementRequest, releaseCleared
 import { ApprovalPanel, PaymentRoutePicker, TeamLeaderWorkspace } from "./approval-panel";
 import { approvalActions, demoApproval, normalizeApprovalRequest, validateApproval, cashierAccessible } from "@/lib/approval";
 import { SettlementPanel } from "./settlement-panel";
+import { billGroupDepartments, demoDeclareBillGroups, demoReleaseBillGroup, isBillGroupWaiting, validateDeclaration, type BillGroupDeclaration } from "@/lib/bill-group";
 import "./service-desk.css";
 
-const labels = { cashier: "Cashier", service_advisor: "Service advisor", super_admin: "Super admin", security: "Security", team_leader: "Team Leader", accessories: "Accessories", counter_sale: "Counter sale", accounts_head: "Accounts head" };
+const labels = { cashier: "Cashier", service_advisor: "Service advisor", super_admin: "Super admin", security: "Security", team_leader: "Team Leader", accessories: "Accessories", counter_sale: "Counter sale", accounts_head: "Accounts head", service_advisor_bp: "Service advisor BP" };
 const metricNames = { paid: "Total paid bills", unpaid: "Total unpaid bills", pending: "Awaiting approval" };
 const dateTime = (date: string) => new Date(date).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" });
 const empty: Snapshot = { bills: [], payments: [], staff: [], audit: [], as_of: "" };
@@ -72,6 +73,7 @@ export function ServiceDesk({ demo, ready, initial, initialError = "" }: { demo:
   const [analyticsDay, setAnalyticsDay] = useState(() => indiaDate());
   const previousToday = useRef(indiaDate());
   const [tokens, setTokens] = useState<Record<string, string>>({});
+  const [billGroupChoice, setBillGroupChoice] = useState<Record<string, BillGroupDeclaration>>({});
   const [phones, setPhones] = useState<Record<string, string>>({});
   const [gateDocuments, setGateDocuments] = useState<Record<string, { jobNumber: string; jobDate: string }>>({});
   const [gatePages, setGatePages] = useState<Record<string, string>>({});
@@ -107,7 +109,7 @@ export function ServiceDesk({ demo, ready, initial, initialError = "" }: { demo:
     setData(snapshot); setProfile(user); setRestoring(false); setRefreshError("");
     if (user?.id !== profileId.current) {
       clearPreviews(); setFiles([]); setSelectedId(null); setUploadOpen(false);
-      setPhones({}); setGateLinks({}); setGatePages({}); setGateDocuments({}); setTokens({});
+      setPhones({}); setGateLinks({}); setGatePages({}); setGateDocuments({}); setTokens({}); setBillGroupChoice({});
       setTab(["cashier", "team_leader"].includes(user?.role || "") ? "overview" : demo ? "bills" : "overview");
       profileId.current = user?.id;
     }
@@ -268,7 +270,7 @@ export function ServiceDesk({ demo, ready, initial, initialError = "" }: { demo:
     try {
       if (!demo) await api("/api/auth/logout", {});
       refreshVersion.current++;
-      sessionStorage.removeItem("desk-demo-user"); setProfile(null); setData(empty); setSelectedId(null); clearPreviews(); profileId.current = undefined; setFiles([]); setTokens({}); setUploadOpen(false); setShowPassword(false); setNotice(""); setStaffPassword("");
+      sessionStorage.removeItem("desk-demo-user"); setProfile(null); setData(empty); setSelectedId(null); clearPreviews(); profileId.current = undefined; setFiles([]); setTokens({}); setBillGroupChoice({}); setUploadOpen(false); setShowPassword(false); setNotice(""); setStaffPassword("");
       setPhones({}); setGateLinks({}); setGatePages({}); setGateDocuments({});
       await feedback.finish("success", "Signed out");
     } catch (e) { const message = e instanceof Error ? e.message : "Could not sign out. Please retry."; setNotice(message); await feedback.finish("failure", "Sign-out could not be confirmed", message); }
@@ -284,6 +286,7 @@ export function ServiceDesk({ demo, ready, initial, initialError = "" }: { demo:
         if (approvalActions.includes(body.action as typeof approvalActions[number])) save(demoApproval(snapshot, current, normalizeApprovalRequest(body)));
         else if (["collect_batch","arrange","update_settlement","revoke_settlement"].includes(body.action)) save(demoSettlement(snapshot, current, normalizeSettlementRequest(body)));
         else if (["approve","collect","reverse"].includes(body.action)) save(demoAction(snapshot, current, body.action, body.target!, body.reason, body.method as string | undefined, body.otherMethod as string | undefined, body.transactionId));
+        else if (body.action === "release_bill_group") save(demoReleaseBillGroup(snapshot, current, body.target!, body.reason));
         else if (body.action === "delete_staff") {
           const next = demoDeleteStaff(snapshot, current, body.target!);
           const target = snapshot.staff.find(p => p.id === body.target)!;
@@ -326,8 +329,8 @@ export function ServiceDesk({ demo, ready, initial, initialError = "" }: { demo:
       }
       if (body.action === "create_staff") { staffForm.current?.reset(); setStaffPassword(""); setShowNewStaffPassword(false); }
       if (body.action === "delete_staff") setStaffPassword("");
-      setNotice(body.action === "collect_batch" ? "Collection recorded for the selected bills." : body.action === "arrange" ? "Arrangement and any initial payment saved." : body.action === "collect" ? "Bill marked as paid and moved to Archive." : body.action === "delete_staff" ? "Account permanently deleted." : "Saved successfully.");
-    }, ({ collect_batch: "Recording payment…", arrange: "Saving arrangement…", update_settlement: "Saving follow-ups…", revoke_settlement: "Revoking approval…", reextract: "Reading original PDF…", collect: "Recording payment…", approve: "Approving bill…", reverse: "Reversing payment…", password: "Changing password…", create_staff: "Creating staff account…", delete_staff: "Deleting staff account…", toggle_staff: "Changing staff access…", reset_staff: "Resetting staff password…" } as Record<string, string>)[body.action] || "Saving changes…", ["collect", "collect_batch"].includes(body.action) ? "Payment recorded" : "Changes saved", body.action === "reextract" ? "fullscreen" : "inline");
+      setNotice(body.action === "collect_batch" ? "Collection recorded for the selected bills." : body.action === "arrange" ? "Arrangement and any initial payment saved." : body.action === "collect" ? "Bill marked as paid and moved to Archive." : body.action === "delete_staff" ? "Account permanently deleted." : body.action === "release_bill_group" ? "Bills released to the cashier without waiting for the rest." : "Saved successfully.");
+    }, ({ collect_batch: "Recording payment…", arrange: "Saving arrangement…", update_settlement: "Saving follow-ups…", revoke_settlement: "Revoking approval…", reextract: "Reading original PDF…", collect: "Recording payment…", approve: "Approving bill…", reverse: "Reversing payment…", password: "Changing password…", create_staff: "Creating staff account…", delete_staff: "Deleting staff account…", toggle_staff: "Changing staff access…", reset_staff: "Resetting staff password…", release_bill_group: "Releasing to cashier…" } as Record<string, string>)[body.action] || "Saving changes…", ["collect", "collect_batch"].includes(body.action) ? "Payment recorded" : "Changes saved", body.action === "reextract" ? "fullscreen" : "inline");
   }
   function updateFile(id: string, patch: Partial<UploadFile>) {
     setFiles(current => current.map(f => f.id === id ? { ...f, ...patch } : f));
@@ -526,6 +529,7 @@ export function ServiceDesk({ demo, ready, initial, initialError = "" }: { demo:
         const b = bills.find(b => b.id === draft.id)!;
         try {
           if (!b.payment_route && !isSupportingNote(b)) throw new Error("Choose a payment route first");
+          if (!isSupportingNote(b)) validateDeclaration(billGroupChoice[b.id]);
           if (b.settlement && !b.settlement.revoked && ['draft', 'returned'].includes(b.settlement.state || '')) validateApproval(b.settlement, bills.filter(x => x.settlement?.id === b.settlement!.id), data.payments);
         } catch (e) { throw new Error(`${b.invoice_reference || item.name}: ${(e as Error).message}`); }
       }
@@ -540,6 +544,7 @@ export function ServiceDesk({ demo, ready, initial, initialError = "" }: { demo:
         updateFile(item.id, { state: "submitting", error: undefined });
         try {
           const itemTokens = Object.fromEntries(item.bills.map(b => [b.id, billTokens[b.id]]));
+          const itemDeclarations = Object.fromEntries(item.bills.map(b => [b.id, billGroupChoice[b.id]]));
           const now = new Date().toISOString();
           const submitted = item.bills.map(b => ({ ...b, token_number: billTokens[b.id], customer_phone: b.customer_phone || null, uploads: { ...b.uploads!, confirmed_at: now } }));
           if (demo) {
@@ -550,11 +555,12 @@ export function ServiceDesk({ demo, ready, initial, initialError = "" }: { demo:
               snapshot.bills[index] = { ...b, customer_id: "demo-customer:" + customerKey(b) };
               snapshot.audit.unshift({ id: crypto.randomUUID(), bill_id: b.id, actor_id: profile.id, action: "submitted", created_at: now, detail: { token_number: billTokens[b.id] } });
             });
+            demoDeclareBillGroups(snapshot, profile, submitted, itemDeclarations);
             for (const settlement of new Map(snapshot.bills.filter(b => b.upload_id === item.uploadId && b.settlement?.state === "draft").map(b => [b.settlement!.id, b.settlement!])).values()) {
               if (snapshot.bills.filter(b => b.settlement?.id === settlement.id).every(b => b.uploads?.confirmed_at)) snapshot = demoApproval(snapshot, profile, normalizeApprovalRequest({ action: "submit_request", requestId: crypto.randomUUID(), settlementId: settlement.id, revision: settlement.revision }));
             }
             save(snapshot);
-          } else await api("/api/uploads/" + item.uploadId + "/confirm", { tokens: itemTokens });
+          } else await api("/api/uploads/" + item.uploadId + "/confirm", { tokens: itemTokens, declarations: itemDeclarations });
           submittedBills.push(...submitted);
           feedback.progress("Submitting bills…", submittedBills.length, totalBills);
           setFiles(current => current.filter(f => f.id !== item.id));
@@ -704,7 +710,7 @@ export function ServiceDesk({ demo, ready, initial, initialError = "" }: { demo:
   const compactCashier = profile.role === "cashier" && selected?.settlement?.state === "approved" && !selected.settlement.revoked;
   const compactBill = profile.role === "team_leader" || compactCashier;
   const person = (id: string | null) => data.staff.find(p => p.id === id)?.full_name ?? (id ? "Staff member" : "Deleted staff account");
-  const billState = (b: DeskBill) => !b.uploads?.confirmed_at ? "Draft" : settlementStatus(b, data.payments);
+  const billState = (b: DeskBill) => !b.uploads?.confirmed_at ? "Draft" : isBillGroupWaiting(b) ? "Waiting on other bills" : settlementStatus(b, data.payments);
   const list = profile.role === "cashier" ? cashierRows(visible, tab, analyticsDay, query) : tab === "bills" || isUploaderRole(profile.role) ? visible.bills : summary[metric];
   const matches = (b: DeskBill) => (!customerFilter || (b.customer_id || customerKey(b)) === customerFilter) && [b.token_number,b.customer_name,b.customer_reference,b.vehicle_no_display,b.vin,b.invoice_reference,b.job_card_reference,billType(b),b.field_confidence?.document?.billedTo].some(v => v?.toLowerCase().includes(query.trim().toLowerCase()));
   const rows = [...new Map(list.filter(matches).map(b => [b.id,b])).values()];
@@ -730,9 +736,9 @@ export function ServiceDesk({ demo, ready, initial, initialError = "" }: { demo:
         </form>
         <div className="sd-table-wrap"><table><thead><tr><th>Code</th><th>Name</th></tr></thead><tbody>{(data.branches ?? []).map(b => <tr key={b.id}><td>{b.code}</td><td>{b.name}</td></tr>)}</tbody></table></div></>}
         <h2>Create a staff account</h2><form ref={staffForm} className="sd-staff-form" onSubmit={e => { e.preventDefault(); const f = new FormData(e.currentTarget); void action({ action: "create_staff", staffId: String(f.get("staffId")).trim().toLowerCase(), fullName: f.get("fullName"), role: f.get("role"), password: f.get("password"), branchId: f.get("branch") || null }); }}>
-          <label>Full name<input disabled={busy} name="fullName" maxLength={100} required/></label><label>User ID<input disabled={busy} name="staffId" autoComplete="off" pattern="[A-Za-z0-9_]{3,40}" title="3–40 letters, numbers or underscores" required/></label><label>Password<span className="sd-password-field"><input disabled={busy} name="password" type={showNewStaffPassword ? "text" : "password"} minLength={6} maxLength={8} placeholder="6–8 characters" autoComplete="new-password" required/><button className="sd-password-toggle" type="button" aria-label={showNewStaffPassword ? "Hide password" : "Show password"} aria-pressed={showNewStaffPassword} onClick={() => setShowNewStaffPassword(value => !value)}>{showNewStaffPassword ? <EyeOff size={19}/> : <Eye size={19}/>}</button></span></label><label>Role<select disabled={busy} name="role"><option value="service_advisor">Service advisor</option><option value="accessories">Accessories</option><option value="counter_sale">Counter sale</option><option value="cashier">Cashier</option><option value="super_admin">Super admin</option><option value="security">Security</option><option value="team_leader">Team Leader</option><option value="accounts_head">Accounts head</option></select></label><label>Branch<select disabled={busy} name="branch"><option value="">No branch (super admin / global accounts head)</option>{(data.branches ?? []).map(b => <option key={b.id} value={b.id}>{b.code} · {b.name}</option>)}</select></label><button className="sd-primary" disabled={busy}>Create account</button>
+          <label>Full name<input disabled={busy} name="fullName" maxLength={100} required/></label><label>User ID<input disabled={busy} name="staffId" autoComplete="off" pattern="[A-Za-z0-9_]{3,40}" title="3–40 letters, numbers or underscores" required/></label><label>Password<span className="sd-password-field"><input disabled={busy} name="password" type={showNewStaffPassword ? "text" : "password"} minLength={6} maxLength={8} placeholder="6–8 characters" autoComplete="new-password" required/><button className="sd-password-toggle" type="button" aria-label={showNewStaffPassword ? "Hide password" : "Show password"} aria-pressed={showNewStaffPassword} onClick={() => setShowNewStaffPassword(value => !value)}>{showNewStaffPassword ? <EyeOff size={19}/> : <Eye size={19}/>}</button></span></label><label>Role<select disabled={busy} name="role"><option value="service_advisor">Service advisor</option><option value="service_advisor_bp">Service advisor BP</option><option value="accessories">Accessories</option><option value="counter_sale">Counter sale</option><option value="cashier">Cashier</option><option value="super_admin">Super admin</option><option value="security">Security</option><option value="team_leader">Team Leader</option><option value="accounts_head">Accounts head</option></select></label><label>Branch<select disabled={busy} name="branch"><option value="">No branch (super admin / global accounts head)</option>{(data.branches ?? []).map(b => <option key={b.id} value={b.id}>{b.code} · {b.name}</option>)}</select></label><button className="sd-primary" disabled={busy}>Create account</button>
         </form>{staffPassword && <div className="sd-alert"><strong>Share privately; shown for this session only.</strong><p><code>{staffPassword}</code></p><button onClick={() => setStaffPassword("")}>Dismiss</button></div>}
-        <div className="sd-table-wrap"><table><thead><tr><th>Name / User ID</th><th>Role</th><th>Branch</th><th>Status</th><th>Access</th></tr></thead><tbody>{data.staff.map(p => <tr key={p.id}><td><strong>{p.full_name}</strong><small>{p.staff_id}</small></td><td>{labels[p.role]}</td><td>{p.branch_id ? (data.branches ?? []).find(b => b.id === p.branch_id)?.code ?? "—" : "—"}</td><td>{p.active ? "Active" : "Disabled"}{p.must_change_password ? " · Temporary password" : ""}</td><td>{p.id !== profile.id && <div className="sd-actions"><button disabled={busy} onClick={() => void action({ action: "reset_staff", target: p.id })}>Reset password</button><button disabled={busy} onClick={() => void action({ action: "toggle_staff", target: p.id, active: !p.active })}>{p.active ? "Disable" : "Enable"}</button>{p.staff_id !== "admin01" && <button className="sd-danger" disabled={busy} onClick={() => { if (window.confirm(`Permanently delete ${p.full_name} (${p.staff_id})? Their account and access will be removed. Bill and collection history will be retained.`)) void action({ action: "delete_staff", target: p.id }); }}><Trash2 size={16}/>Delete account</button>}</div>}</td></tr>)}</tbody></table></div>
+        <div className="sd-table-wrap"><table><thead><tr><th>Name / User ID</th><th>Role</th><th>Branch</th><th>Status</th><th>Access</th></tr></thead><tbody>{data.staff.map(p => <tr key={p.id}><td><strong>{p.full_name}</strong><small>{p.staff_id}</small></td><td>{p.id !== profile.id && p.staff_id !== "admin01" ? <select disabled={busy} value={p.role} onChange={e => void action({ action: "change_role", target: p.id, role: e.target.value })}><option value="service_advisor">Service advisor</option><option value="service_advisor_bp">Service advisor BP</option><option value="accessories">Accessories</option><option value="counter_sale">Counter sale</option><option value="cashier">Cashier</option><option value="super_admin">Super admin</option><option value="security">Security</option><option value="team_leader">Team Leader</option><option value="accounts_head">Accounts head</option></select> : labels[p.role]}</td><td>{p.branch_id ? (data.branches ?? []).find(b => b.id === p.branch_id)?.code ?? "—" : "—"}</td><td>{p.active ? "Active" : "Disabled"}{p.must_change_password ? " · Temporary password" : ""}</td><td>{p.id !== profile.id && <div className="sd-actions"><button disabled={busy} onClick={() => void action({ action: "reset_staff", target: p.id })}>Reset password</button><button disabled={busy} onClick={() => void action({ action: "toggle_staff", target: p.id, active: !p.active })}>{p.active ? "Disable" : "Enable"}</button>{p.staff_id !== "admin01" && <button className="sd-danger" disabled={busy} onClick={() => { if (window.confirm(`Permanently delete ${p.full_name} (${p.staff_id})? Their account and access will be removed. Bill and collection history will be retained.`)) void action({ action: "delete_staff", target: p.id }); }}><Trash2 size={16}/>Delete account</button>}</div>}</td></tr>)}</tbody></table></div>
       </section> : profile.role === "team_leader" ? <TeamLeaderWorkspace snapshot={visible} onSelect={selectBill} onViewBill={bill => { selectBill(bill.id); void openPdf(bill); }}/> : tab === "activity" ? <section className="sd-panel"><h2>Staff activity</h2>{data.audit.length ? data.audit.map(a => <div className="sd-audit-row" key={a.id}><ShieldCheck size={17}/><div><strong>{a.action.replaceAll("_"," ")} · {person(a.actor_id)}</strong><small>{dateTime(a.created_at)}{a.detail.reason ? " · " + String(a.detail.reason) : ""}{settlementAudit(a.detail) ? " · " + settlementAudit(a.detail) : ""}</small></div>{a.bill_id && <button onClick={() => { selectBill(a.bill_id); }}>Open bill <ChevronRight size={14}/></button>}</div>) : <p>No activity recorded yet.</p>}</section> : <>
         {isUploaderRole(profile.role) && <><div className="sd-upload-launch"><button className="sd-primary" onClick={() => setUploadOpen(true)}><Upload size={18}/>Upload bills{files.length ? ` (${files.length})` : ""}</button></div></>}
         {daily && tab === "overview" && <section aria-label="Daily analytics">
@@ -783,6 +789,7 @@ export function ServiceDesk({ demo, ready, initial, initialError = "" }: { demo:
           <div className="sd-review-customer"><small>Customer</small><strong>{b.customer_name || "Customer not read"}</strong></div>
           <dl className="sd-review-fields"><div><dt>Vehicle</dt><dd>{b.vehicle_no_display || "Vehicle not read"}</dd></div><div><dt>Invoice date</dt><dd>{b.invoice_date || "Date not read"}</dd></div></dl>
           {!isSupportingNote(b) && <PaymentRoutePicker bill={b} busy={busy || batchBusy || needsRefresh} onChoose={route => choosePaymentRoute(b, route)}/>}
+          {!isSupportingNote(b) && <BillGroupDeclare value={billGroupChoice[b.id]} disabled={batchBusy || busy} onChange={decl => setBillGroupChoice(current => ({ ...current, [b.id]: decl }))}/>}
           <label>Token number (optional)<input value={tokens[b.id] ?? b.token_number ?? ""} onChange={e => setTokens(current => ({ ...current, [b.id]: e.target.value }))} maxLength={30} placeholder="Enter token from your token machine" disabled={batchBusy || busy}/></label>
           <small className="sd-review-evidence">{b.amount_evidence}</small>
           {b.extraction_issues.map(issue => <p className="sd-warning" key={issue}>{issue}</p>)}
@@ -807,6 +814,8 @@ export function ServiceDesk({ demo, ready, initial, initialError = "" }: { demo:
         {!demo && profile.role === "super_admin" && selected.approval_status === "pending" && selected.amount_paise === null && !isSupportingNote(selected) && <button disabled={busy} onClick={() => void action({action:"reextract",target:selected.id})}>Re-read original PDF</button>}
       </div>
       {!isSupportingNote(selected) && isUploaderRole(profile.role) && selected.uploaded_by === profile.id && <PaymentRoutePicker bill={selected} busy={busy || batchBusy || needsRefresh} onChoose={route => choosePaymentRoute(selected, route)}/>}
+      {!isSupportingNote(selected) && isUploaderRole(profile.role) && selected.uploaded_by === profile.id && !selected.uploads?.confirmed_at && <BillGroupDeclare value={billGroupChoice[selected.id]} disabled={batchBusy || busy} onChange={decl => setBillGroupChoice(current => ({ ...current, [selected.id]: decl }))}/>}
+      {isBillGroupWaiting(selected) && <section className="sd-related"><h3>Waiting on other bills</h3><p>Declared {selected.group!.declared_total} invoice{selected.group!.declared_total === 1 ? "" : "s"} for this customer · {selected.group!.declared_departments.map(d => billGroupDepartmentLabels[d] || d).join(", ")}</p>{isUploaderRole(profile.role) && selected.uploaded_by === profile.id && <button disabled={busy} onClick={() => { const reason = window.prompt("Release this customer's bills to the cashier now, before all declared bills are in? Say why."); if (reason) void action({ action: "release_bill_group", target: selected.group!.id, reason }); }}>Release to cashier anyway</button>}</section>}
       {!isSupportingNote(selected) && !isUploaderRole(profile.role) && !compactCashier && <ApprovalPanel key={selected.id + ":" + (selected.settlement?.revision || 0) + ":" + (selected.payment_route || "")} bill={selected} snapshot={{ ...data, bills: [...new Map([...preview, ...data.bills].map(b => [b.id, b])).values()] }} actor={profile} busy={busy || needsRefresh} onSubmit={action} demo={demo} onViewBill={bill => { selectBill(bill.id); void openPdf(bill); }}/>}
       {compactCashier && <section className="sd-cashier-summary">
         <dl className="sd-form-details"><div><dt>Customer contact</dt><dd>{selected.customer_phone || selected.field_confidence?.document?.customerPhone || 'Not recorded'}</dd></div><div><dt>Token</dt><dd>{selected.token_number || '—'}</dd></div><div><dt>TL approval</dt><dd>{selected.settlement!.approved_name}</dd></div><div><dt>Customer due before release</dt><dd>{money(Math.max(0, selected.settlement!.kind === 'insurance' ? payerBalance(selected, data.payments) || 0 : (balance(selected, data.payments) || 0) - (selected.credit_limit_paise || 0)))}</dd></div></dl>
@@ -849,6 +858,20 @@ function UploadDialog({ onClose, children, footer }: { onClose: () => void; chil
   return <DeskDialog title="Upload bills" label="Upload and review bills" closeLabel="Close upload dialog" onClose={onClose} footer={footer} upload>{children}</DeskDialog>;
 }
 
+const billGroupDepartmentLabels: Record<string, string> = { service_advisor: "Service advisor", service_advisor_bp: "Service advisor BP", accessories: "Accessories", counter_sale: "Counter sale" };
+function BillGroupDeclare({ value, disabled, onChange }: { value: BillGroupDeclaration | undefined; disabled: boolean; onChange: (value: BillGroupDeclaration) => void }) {
+  return <fieldset className="sd-bill-group-declare" disabled={disabled}>
+    <legend>Does this customer have other bills (service, body &amp; paint, accessories, or counter sale)?</legend>
+    <div className="sd-actions">
+      <button type="button" aria-pressed={value?.hasOtherBills === false} onClick={() => onChange({ hasOtherBills: false })}>No, this is the only bill</button>
+      <button type="button" aria-pressed={value?.hasOtherBills === true} onClick={() => onChange({ hasOtherBills: true, departments: value?.departments ?? [], totalCount: value?.totalCount })}>Yes, there are other bills</button>
+    </div>
+    {value?.hasOtherBills && <>
+      <label>Total invoices for this customer<input type="number" min={2} max={10} value={value.totalCount ?? ""} onChange={e => onChange({ ...value, totalCount: e.target.value ? Number(e.target.value) : undefined })}/></label>
+      <div className="sd-bill-group-departments">{billGroupDepartments.map(d => <label key={d}><input type="checkbox" checked={value.departments?.includes(d) ?? false} onChange={e => { const existing = value.departments ?? []; onChange({ ...value, departments: e.target.checked ? [...existing, d] : existing.filter(v => v !== d) }); }}/>{billGroupDepartmentLabels[d]}</label>)}</div>
+    </>}
+  </fieldset>;
+}
 function BillRow({ bill: b, state, outstanding, uploader, onSelect }: { bill: DeskBill; state: string; outstanding?: number | null; uploader: string; onSelect: (id: string) => void }) {
-  return <tr key={b.id}><td><button className="sd-invoice" onClick={() => { onSelect(b.id); }}>{b.invoice_reference || "Needs readable invoice"}</button><small>{b.customer_name || "Billed party not read"}</small><small className="sd-bill-type">{billType(b)}</small><small>{b.uploads?.original_filename}</small></td><td><strong>{b.token_number || "—"}</strong></td><td>{b.vehicle_no_display || "Not read"}<small>{b.reference_file ? "Local PDF import" : uploader}</small></td><td>{b.invoice_date || "Not read"}<small>Submitted {submittedDay(b) || "—"}</small></td><td className="sd-money">{billAmount(b)}{outstanding !== null && outstanding !== undefined && outstanding > 0 && <small>{money(outstanding)} outstanding</small>}</td><td><span className={"sd-status " + (isSupportingNote(b) ? "is-note" : state === "Paid in full" ? "is-paid" : b.settlement?.kind === "credit" ? "is-credit" : b.settlement?.kind === "insurance" ? "is-insurance" : "")}>{state}</span></td><td><button aria-label="Open invoice" onClick={() => { onSelect(b.id); }}><ChevronRight size={16}/></button></td></tr>;
+  return <tr key={b.id}><td><button className="sd-invoice" onClick={() => { onSelect(b.id); }}>{b.invoice_reference || "Needs readable invoice"}</button><small>{b.customer_name || "Billed party not read"}</small><small className="sd-bill-type">{billType(b)}</small><small>{b.uploads?.original_filename}</small></td><td><strong>{b.token_number || "—"}</strong></td><td>{b.vehicle_no_display || "Not read"}<small>{b.reference_file ? "Local PDF import" : uploader}</small></td><td>{b.invoice_date || "Not read"}<small>Submitted {submittedDay(b) || "—"}</small></td><td className="sd-money">{billAmount(b)}{outstanding !== null && outstanding !== undefined && outstanding > 0 && <small>{money(outstanding)} outstanding</small>}</td><td><span className={"sd-status " + (isSupportingNote(b) ? "is-note" : isBillGroupWaiting(b) ? "is-waiting" : state === "Paid in full" ? "is-paid" : b.settlement?.kind === "credit" ? "is-credit" : b.settlement?.kind === "insurance" ? "is-insurance" : "")}>{state}</span></td><td><button aria-label="Open invoice" onClick={() => { onSelect(b.id); }}><ChevronRight size={16}/></button></td></tr>;
 }

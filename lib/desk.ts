@@ -1,8 +1,8 @@
-export type Role = "cashier" | "service_advisor" | "super_admin" | "security" | "team_leader" | "accessories" | "counter_sale" | "accounts_head";
+export type Role = "cashier" | "service_advisor" | "super_admin" | "security" | "team_leader" | "accessories" | "counter_sale" | "accounts_head" | "service_advisor_bp";
 export type Branch = { id: string; code: string; name: string };
 export type Staff = { id: string; staff_id: string; full_name: string; role: Role; active: boolean; must_change_password: boolean; branch_id: string | null };
 // Roles that upload bills, own drafts, and can raise their own credit/insurance requests.
-export const uploaderRoles: Role[] = ["service_advisor", "accessories", "counter_sale"];
+export const uploaderRoles: Role[] = ["service_advisor", "accessories", "counter_sale", "service_advisor_bp"];
 export const isUploaderRole = (role?: Role | string | null) => uploaderRoles.includes(role as Role);
 export type PaymentEvidence = { amount_paise: number; method: string; date: string; evidence: string };
 export type BillDocument = {
@@ -15,6 +15,7 @@ export type BillDocument = {
 export type DeskBill = {
   payment_route?: "ordinary" | "insurance" | "credit" | null;
   settlement?: import("./settlement").Settlement | null;
+  group?: import("./bill-group").BillGroup | null;
   gate_completed?: boolean;
   customer_share_paise?: number | null;
   credit_limit_paise?: number | null;

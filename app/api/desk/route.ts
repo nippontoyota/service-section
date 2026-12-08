@@ -41,6 +41,11 @@ export async function POST(request: Request) {
       const { error } = await service.rpc("app_desk_action", { staff: user.id, action: body.action, target: body.target, reason: body.reason ?? "", payment_method: method, ...(reference ? { transaction_id: reference } : {}) });
       if (error?.code === "PGRST202") throw new Error("Transaction IDs require the latest database migration. Ask your administrator to apply it.");
       if (error) throw new Error(error.code === "23505" ? "This invoice has already been approved. Open the existing bill." : error.message);
+    } else if (body.action === "release_bill_group") {
+      if (!isUploaderRole(profile.role)) throw new Error("Service advisor role required");
+      const { error } = await service.rpc("app_bill_group_release", { staff: user.id, target_group: body.target, reason: body.reason ?? "" });
+      if (error?.code === "PGRST202") throw new Error("Multi-bill declarations require the latest database migration. Ask your administrator to apply it.");
+      if (error) throw new Error(error.message);
     } else if (body.action === "reextract") {
       if (profile.role !== "super_admin") throw new Error("Super admin role required");
       const { data: bill } = await service.from("bills").select("*").eq("id",body.target).single();
@@ -75,7 +80,7 @@ export async function POST(request: Request) {
       if (profile.role !== "super_admin") throw new Error("Super admin role required");
       const { error } = await service.rpc("app_create_branch", { actor: user.id, code: body.code, name: body.name });
       if (error) throw new Error(error.code === "PGRST202" ? "Branch creation requires the latest database migration. Ask your administrator to apply it." : error.message);
-    } else if (["create_staff", "reset_staff", "toggle_staff", "delete_staff"].includes(body.action)) {
+    } else if (["create_staff", "reset_staff", "toggle_staff", "delete_staff", "change_role"].includes(body.action)) {
       if (profile.role !== "super_admin") throw new Error("Super admin role required");
       if (body.target === user.id) throw new Error("You cannot delete, disable or reset your own account here.");
       if (body.action === "delete_staff") {
@@ -85,10 +90,14 @@ export async function POST(request: Request) {
         if (typeof body.active !== "boolean") throw new Error("Account status required");
         const { error } = await service.rpc("app_staff_account", { actor: user.id, operation: body.action, target: body.target, enabled: body.active });
         if (error) throw error;
+      } else if (body.action === "change_role") {
+        if (!["cashier","service_advisor","service_advisor_bp","accessories","counter_sale","super_admin","security","team_leader","accounts_head"].includes(body.role)) throw new Error("Valid role required");
+        const { error } = await service.rpc("app_staff_account", { actor: user.id, operation: body.action, target: body.target, role_name: body.role });
+        if (error) throw error;
       } else {
         const temporaryPassword = body.action === "reset_staff" ? randomBytes(18).toString("base64url") + "!a9" : undefined;
         if (body.action === "create_staff") {
-          if (!/^[a-z0-9_]{3,40}$/.test(body.staffId ?? "") || !["cashier","service_advisor","accessories","counter_sale","super_admin","security","team_leader","accounts_head"].includes(body.role) || typeof body.fullName !== "string" || !body.fullName.trim() || body.fullName.length > 100) throw new Error("Valid user ID, name and role required");
+          if (!/^[a-z0-9_]{3,40}$/.test(body.staffId ?? "") || !["cashier","service_advisor","service_advisor_bp","accessories","counter_sale","super_admin","security","team_leader","accounts_head"].includes(body.role) || typeof body.fullName !== "string" || !body.fullName.trim() || body.fullName.length > 100) throw new Error("Valid user ID, name and role required");
         }
         const passwordHash = await hashPassword(temporaryPassword ?? body.password, body.action === "create_staff" ? 8 : 128);
         const { error } = await service.rpc("app_staff_account", {

@@ -123,6 +123,7 @@ export function demoSettlement(snapshot: Snapshot, actor: Staff, request: Settle
     for (const [index, bill] of bills.entries()) {
       const entry = request.entries[index];
       if (!arrangementApproved(bill.settlement)) throw new Error("TL approval required");
+      if (bill.group && bill.group.status !== "complete") throw new Error("Other departments still need to upload this customer's linked bills before payment can be collected");
       if (entry.amountPaise > payerBalance(bill, next.payments, request.payer)!) throw new Error("Collection exceeds the outstanding balance");
       if (!bill.settlement && entry.amountPaise !== payerBalance(bill, next.payments)) throw new Error("Use a credit form for part payment");
       if (next.bills.some(b => b.id !== bill.id && b.approval_status === "approved" && b.invoice_reference?.trim().toUpperCase() === bill.invoice_reference?.trim().toUpperCase())) throw new Error("This invoice has already been approved");

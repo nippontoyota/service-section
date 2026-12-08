@@ -51,6 +51,7 @@ export function demoAction(snapshot: Snapshot, user: Staff, action: string, targ
   } else {
     if (user.role !== "cashier" || !bill?.uploads?.confirmed_at) throw new Error("Cashier and submitted bill required");
     if (!arrangementApproved(bill.settlement)) throw new Error("TL approval required");
+    if (bill.group && bill.group.status !== "complete") throw new Error("Other departments still need to upload this customer's linked bills before payment can be collected");
     if (!["approve", "collect"].includes(action)) throw new Error("Unknown operation");
     if (action === "approve" && bill.approval_status === "approved") return next;
     if (bill.amount_paise === null || !bill.invoice_date || !bill.invoice_reference?.trim()) throw new Error("Upload a PDF with a readable total, date and invoice number");

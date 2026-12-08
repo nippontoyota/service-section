@@ -14,6 +14,8 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       normalizedTokens = Object.fromEntries(Object.entries(tokens).map(([key, value]) => [key, tokenNumber(value)]));
     }
     catch (error) { return NextResponse.json({ error: (error as Error).message }, { status: 400 }); }
+    const declarations = body?.declarations ?? {};
+    if (!declarations || typeof declarations !== "object" || Array.isArray(declarations)) return NextResponse.json({ error: "Say whether this customer has other bills for every invoice" }, { status: 400 });
     // Bill delivery is external. Ignore legacy client phone/sharing choices and
     // use the existing transaction's no-sharing path for every owned bill.
     const { data: bills, error: billsError } = await service.from("bills")
@@ -22,7 +24,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     const contacts = Object.fromEntries(bills.map(bill => [bill.id, { phone: null, skipWhatsApp: true }]));
     const { data, error } = await service.rpc("app_confirm_upload", {
       staff: user.id, target: id, tokens: normalizedTokens, contacts,
-      require_token: false,
+      require_token: false, declarations,
     }).single();
     if (error) {
       if (error.code === "23505" && error.message.includes("uploads_confirmed_hash_unique")) {
