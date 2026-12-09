@@ -1,4 +1,4 @@
-export type Role = "cashier" | "service_advisor" | "super_admin" | "security" | "team_leader" | "accessories" | "counter_sale" | "accounts_head" | "service_advisor_bp";
+export type Role = "cashier" | "service_advisor" | "super_admin" | "security" | "team_leader" | "accessories" | "counter_sale" | "accounts_head" | "service_advisor_bp" | "bp_manager";
 export type Branch = { id: string; code: string; name: string };
 export type Staff = { id: string; staff_id: string; full_name: string; role: Role; active: boolean; must_change_password: boolean; branch_id: string | null };
 // Roles that upload bills, own drafts, and can raise their own credit/insurance requests.

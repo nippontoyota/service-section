@@ -7,6 +7,8 @@ export const demoAccounts = [
   { id: "demo-advisor", staff_id: "advisor01", full_name: "Amal Joseph", role: "service_advisor", password: "AdvisorDemo!2026" },
   { id: "demo-accessories", staff_id: "accessories01", full_name: "Nithya Pillai", role: "accessories", password: "AccessoriesDemo!2026" },
   { id: "demo-counter-sale", staff_id: "countersale01", full_name: "Rahul Varma", role: "counter_sale", password: "CounterSaleDemo!2026" },
+  { id: "demo-bp-advisor", staff_id: "bpadvisor01", full_name: "Sana Thomas", role: "service_advisor_bp", password: "BPAdvisorDemo!2026" },
+  { id: "demo-bp-manager", staff_id: "bpmanager01", full_name: "Vineet Rao", role: "bp_manager", password: "BPManagerDemo!2026" },
   { id: "demo-admin", staff_id: "admin01", full_name: "Centre Administrator", role: "super_admin", password: "AdminDemo!2026" },
 ] as const;
 export function freshDemo(): Snapshot {
