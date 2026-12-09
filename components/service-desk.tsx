@@ -523,22 +523,28 @@ export function ServiceDesk({ demo, ready, initial, initialError = "" }: { demo:
     if (files.some(f => !f.bills.length || f.state === "uploading" || f.state === "reading")) {
       setNotice("Finish reading or remove the remaining PDFs before submitting this batch."); return;
     }
-    const pending = only ? [only] : files.filter(f => f.bills.length && f.state === "ready");
-    if (!pending.length) return;
-    // Validate the whole batch before any PDF is confirmed, including mixed-customer PDFs.
-    let billTokens: Record<string, string | null>;
-    try {
-      billTokens = Object.fromEntries(preview.map(b => [b.id, tokenNumber(tokens[b.id] ?? b.token_number)]));
-      const bills = [...new Map([...preview, ...data.bills].map(b => [b.id, b])).values()];
-      for (const item of pending) for (const draft of item.bills) {
-        const b = bills.find(b => b.id === draft.id)!;
-        try {
-          if (!b.payment_route && !isSupportingNote(b)) throw new Error("Choose a payment route first");
-          if (!isSupportingNote(b)) validateDeclaration(billGroupChoice[b.id]);
-          if (b.settlement && !b.settlement.revoked && ['draft', 'returned'].includes(b.settlement.state || '')) validateApproval(b.settlement, bills.filter(x => x.settlement?.id === b.settlement!.id), data.payments);
-        } catch (e) { throw new Error(`${b.invoice_reference || item.name}: ${(e as Error).message}`); }
-      }
-    } catch (e) { setNotice((e as Error).message); return; }
+    const candidates = only ? [only] : files.filter(f => f.bills.length && f.state === "ready");
+    if (!candidates.length) return;
+    // Validate each PDF independently -- one incomplete bill (e.g. a mixed-customer
+    // batch where only some bills have answered the bill-group question) must not
+    // block every other, already-ready PDF in the same batch from submitting.
+    const billTokens: Record<string, string | null> = Object.fromEntries(preview.map(b => [b.id, tokenNumber(tokens[b.id] ?? b.token_number)]));
+    const bills = [...new Map([...preview, ...data.bills].map(b => [b.id, b])).values()];
+    const pending: UploadFile[] = [];
+    for (const item of candidates) {
+      try {
+        for (const draft of item.bills) {
+          const b = bills.find(b => b.id === draft.id)!;
+          try {
+            if (!b.payment_route && !isSupportingNote(b)) throw new Error("Choose a payment route first");
+            if (!isSupportingNote(b)) validateDeclaration(billGroupChoice[b.id]);
+            if (b.settlement && !b.settlement.revoked && ['draft', 'returned'].includes(b.settlement.state || '')) validateApproval(b.settlement, bills.filter(x => x.settlement?.id === b.settlement!.id), data.payments);
+          } catch (e) { throw new Error(`${b.invoice_reference || item.name}: ${(e as Error).message}`); }
+        }
+        pending.push(item);
+      } catch (e) { updateFile(item.id, { error: (e as Error).message }); }
+    }
+    if (!pending.length) { setNotice("Nothing ready to submit -- answer the question(s) shown on the remaining PDF(s)."); return; }
     if (!feedback.begin("Submitting bills…", pending.reduce((n, f) => n + f.bills.length, 0), "inline")) return;
     batchLock.current = true; refreshVersion.current++; setBatchBusy(true);
     const submittedBills: DeskBill[] = [];
@@ -577,7 +583,8 @@ export function ServiceDesk({ demo, ready, initial, initialError = "" }: { demo:
       // A refresh failure must not turn a confirmed submission into a failed write.
       if (!demo) await refreshAfterWrite();
       if (!remaining.length) { setUploadOpen(false); setSelectedId(null); }
-      setNotice(`${pending.length - failed} PDF(s) submitted to the selected workflow. ${failed ? `${failed} failed; retry the remaining PDFs.` : ""}`);
+      const skipped = candidates.length - pending.length;
+      setNotice(`${pending.length - failed} PDF(s) submitted to the selected workflow. ${failed ? `${failed} failed; retry the remaining PDFs. ` : ""}${skipped ? `${skipped} skipped; answer the question(s) shown on them, then submit again.` : ""}`);
       await feedback.finish(failed ? "failure" : "success", failed ? "Some bills were not submitted" : "Bills submitted", failed ? "Successful submissions are saved. Review the failed PDFs before retrying." : undefined);
     } finally { refreshVersion.current++; batchLock.current = false; setBatchBusy(false); }
   }
