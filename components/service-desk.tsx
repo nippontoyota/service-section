@@ -30,6 +30,8 @@ const billSections: BillSection[] = ["today", "pastPending", "pastCompleted"];
 const dateTime = (date: string) => new Date(date).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" });
 const empty: Snapshot = { bills: [], payments: [], staff: [], audit: [], as_of: "" };
 type ActionBody = { action: string; target?: string; reason?: string; [key: string]: unknown };
+type AllBillsView = "today_pending" | "past_pending" | "today_all" | "past_completed" | "all";
+const allBillsViewLabels: Record<AllBillsView, string> = { today_pending: "Today's pending", past_pending: "Past pending", today_all: "Today's all", past_completed: "Past — completed", all: "All bills" };
 
 function settlementAudit(detail: Record<string, unknown>) {
   const request = detail.request as { kind?: string; details?: { approvedBy?: string; insurer?: string } } | undefined;
@@ -68,6 +70,7 @@ export function ServiceDesk({ demo, ready, initial, initialError = "" }: { demo:
   const [restoring, setRestoring] = useState(demo || Boolean(initialError));
   const [refreshError, setRefreshError] = useState(initialError);
   const [tab, setTab] = useState(["cashier", "team_leader"].includes(initial?.profile.role || "") ? "overview" : demo ? "bills" : "overview");
+  const [allBillsView, setAllBillsView] = useState<AllBillsView>("today_pending");
   const [metric, setMetric] = useState<Metric>("paid");
   const [query, setQuery] = useState("");
   const [customerFilter, setCustomerFilter] = useState<string | null>(null);
@@ -720,6 +723,22 @@ export function ServiceDesk({ demo, ready, initial, initialError = "" }: { demo:
   const useSections = profile.role !== "cashier" && tab !== "bills";
   const customerGroups = useSections ? null : groupCustomers(rows);
   const sections = useSections ? sectionBills(rows, data.payments) : null;
+  const isTeamLeaderAllBills = profile.role === "team_leader" && tab === "all_bills";
+  const tlViews = isTeamLeaderAllBills ? (() => {
+    const todayStr = indiaDate();
+    const isToday = (b: DeskBill) => { const d = submittedDay(b); return d === "" || d === todayStr; };
+    const isDone = (b: DeskBill) => isPaid(b, data.payments) || isSupportingNote(b);
+    const todayAll = rows.filter(isToday);
+    const pastRows = rows.filter(b => !isToday(b));
+    const views: Record<AllBillsView, { bills: DeskBill[] }> = {
+      today_pending: { bills: todayAll.filter(b => !isDone(b)) },
+      past_pending: { bills: pastRows.filter(b => !isDone(b)) },
+      today_all: { bills: todayAll },
+      past_completed: { bills: pastRows.filter(isDone) },
+      all: { bills: rows },
+    };
+    return views;
+  })() : null;
   const selectedGroup = selected ? groupCustomers(visible.bills).find(g => g.id === (selected.customer_id || customerKey(selected))) : undefined;
   const renderCustomerGroup = (group: ReturnType<typeof groupCustomers>[number]) => <Fragment key={group.id}><tr className="sd-customer-group"><td colSpan={7}><button onClick={() => setCustomerFilter(group.id)}><Users size={16}/><strong>{group.name}</strong><span>{group.reference ? "Customer ID " + group.reference : "Matched by name + vehicle, or kept separate"}</span><b>{group.bills.length} bill{group.bills.length === 1 ? "" : "s"} · {group.bills.some(b => b.amount_paise !== null) ? money(group.total) : "No amount stated"}{group.missingAmounts > 0 ? " + unread totals" : ""}</b></button></td></tr>{group.bills.map(b => <BillRow key={b.id} bill={b} state={billState(b)} outstanding={balance(b, data.payments)} uploader={person(b.uploaded_by)} onSelect={selectBill}/>)}</Fragment>;
 
@@ -762,16 +781,56 @@ export function ServiceDesk({ demo, ready, initial, initialError = "" }: { demo:
           <div className="sd-metrics" aria-live="polite">{(["paid","unpaid","pending"] as Metric[]).map(m => <button key={m} aria-pressed={metric === m} className={"sd-metric " + (metric === m ? "is-selected" : "")} onClick={() => { setMetric(m); setQuery(""); setCustomerFilter(null); }}><span>{metricNames[m]}<ArrowUpRight size={18}/></span><strong>{summary[m].length}</strong><small>{m === "paid" ? money(summary.paidAmount) + " paid" : m === "unpaid" ? money(summary.unpaidAmount) + " unpaid · includes awaiting approval" : "Waiting for cashier approval"}</small></button>)}</div>
           {summary.unreadAmounts > 0 && <p className="sd-warning">{summary.unreadAmounts} bill{summary.unreadAmounts === 1 ? " has" : "s have"} unread amounts and {summary.unreadAmounts === 1 ? "is" : "are"} counted above but excluded from monetary totals.</p>}
         </>}
+        {tab === "all_bills" && sections && (() => {
+          const todayCount = sections.today.reduce((n,g) => n+g.bills.length, 0);
+          const pendingCount = sections.pastPending.reduce((n,g) => n+g.bills.length, 0);
+          const completedCount = sections.pastCompleted.reduce((n,g) => n+g.bills.length, 0);
+          const totalCount = rows.length;
+          const byAdvisor = new Map<string, number>();
+          for (const b of rows) { const key = b.uploaded_by || "unassigned"; byAdvisor.set(key, (byAdvisor.get(key) ?? 0) + 1); }
+          const leaderboard = [...byAdvisor.entries()].map(([id, count]) => ({ name: person(id), count })).sort((a, b) => b.count - a.count).slice(0, 5);
+          const topCount = leaderboard[0]?.count || 1;
+          const slices = [
+            { label: "Today", count: todayCount, color: "var(--sd-accent)" },
+            { label: "Past — pending", count: pendingCount, color: "#c98a1b" },
+            { label: "Past — completed", count: completedCount, color: "#28613c" },
+          ];
+          let cursor = 0;
+          const gradient = slices.map(s => { const pct = totalCount ? s.count / totalCount * 100 : 0; const seg = `${s.color} ${cursor}% ${cursor + pct}%`; cursor += pct; return seg; }).join(", ");
+          return <section className="sd-tl-insights" aria-label="Branch bill insights">
+            <div className="sd-metrics sd-tl-stats">
+              <div className="sd-metric"><span>Total bills</span><strong>{totalCount}</strong><small>In your branch</small></div>
+              <div className="sd-metric"><span>Today&rsquo;s bills</span><strong>{todayCount}</strong><small>Submitted or drafted today</small></div>
+              <div className="sd-metric"><span>Pending</span><strong>{pendingCount}</strong><small>From past days, not yet closed</small></div>
+              <div className="sd-metric"><span>Completed</span><strong>{completedCount}</strong><small>Paid in full or supporting note</small></div>
+            </div>
+            <div className="sd-tl-insights-grid">
+              <div className="sd-tl-card">
+                <h3>Bill status overview</h3>
+                <div className="sd-tl-donut-wrap">
+                  <div className="sd-tl-donut" style={{ background: totalCount ? `conic-gradient(${gradient})` : "var(--sd-line)" }}><div className="sd-tl-donut-hole"><strong>{totalCount}</strong><small>bills</small></div></div>
+                  <ul className="sd-tl-legend">{slices.map(s => <li key={s.label}><i style={{ background: s.color }}/>{s.label}<b>{s.count}</b></li>)}</ul>
+                </div>
+              </div>
+              <div className="sd-tl-card">
+                <h3>Top advisors</h3>
+                {leaderboard.length ? leaderboard.map(a => <div className="sd-trend" key={a.name}><span>{a.name}</span><div className="sd-bar"><i style={{ width: (a.count / topCount * 100) + "%" }}/></div><strong>{a.count} bill{a.count === 1 ? "" : "s"}</strong></div>) : <p className="sd-muted">No bills yet.</p>}
+              </div>
+            </div>
+          </section>;
+        })()}
         {customerFilter && <div className="sd-notice">Showing bills for one customer in this view.<button onClick={() => setCustomerFilter(null)}>Show all customers <X size={14}/></button></div>}<section className="sd-panel sd-ledger"><div className="sd-section-heading"><div><span className="sd-eyebrow">{profile.role === "cashier" && tab === "overview" && !query.trim() ? "SUBMITTED " + analyticsDay : query.trim() && profile.role === "cashier" ? "SEARCH · ALL DATES" : tab === "bills" ? "ALL DATES · PERMANENT RECORDS" : "ALL DATES"}</span><h2>{tab === "all_bills" ? "All bills" : isUploaderRole(profile.role) ? "My bills" : tab === "archive" ? "Archive" : tab === "receivables" ? "Receivables" : tab === "bills" ? "All bills" : profile.role === "cashier" ? "Pending bills" : metricNames[metric]}</h2></div><label className="sd-search"><Search size={18}/><input aria-label="Search bills" placeholder="Token, name, vehicle, VIN or invoice" value={query} onChange={e => setQuery(e.target.value)}/></label></div>
+          {tlViews && <div className="sd-tl-tabs" role="group" aria-label="All bills view">{(["today_pending","past_pending","today_all","past_completed","all"] as AllBillsView[]).map(key => <button key={key} aria-pressed={allBillsView === key} onClick={() => setAllBillsView(key)}>{allBillsViewLabels[key]}<strong>{tlViews[key].bills.length}</strong></button>)}</div>}
           <div className="sd-table-wrap"><table><thead><tr><th>Invoice / Customer</th><th>Token no.</th><th>Vehicle</th><th>Invoice / submitted</th><th>Amount</th><th>Status</th><th></th></tr></thead><tbody>
             {profile.role === "cashier" ? rows.map(b => <BillRow key={b.id} bill={b} state={billState(b)} outstanding={balance(b, data.payments)} uploader={person(b.uploaded_by)} onSelect={selectBill}/>)
+              : tlViews ? groupCustomers(tlViews[allBillsView].bills).map(renderCustomerGroup)
               : sections ? billSections.map(key => sections[key].length ? <Fragment key={key}>
                   <tr className="sd-bill-section-heading"><td colSpan={7}>{billSectionLabels[key]}<span>{sections[key].reduce((n,g) => n+g.bills.length,0)} bill{sections[key].reduce((n,g) => n+g.bills.length,0) === 1 ? "" : "s"}</span></td></tr>
                   {sections[key].map(renderCustomerGroup)}
                 </Fragment> : null) : customerGroups!.map(renderCustomerGroup)}
           </tbody></table></div>
-          {!rows.length && <div className="sd-empty"><FileText size={30}/><h3>No bills in this view.</h3><p>{isUploaderRole(profile.role) ? "Upload a PDF to send your first bill to the cashier." : profile.role === "cashier" ? query ? "Try a different search." : tab === "overview" ? "No pending submissions for this day. Search to find an earlier bill." : tab === "receivables" ? "Outstanding credit and insurance balances will appear here." : "Paid bills will appear here." : "Try another bill status, advisor, or search."}</p></div>}
-          <footer className="sd-ledger-footer"><span>{rows.length} matching bill{rows.length === 1 ? "" : "s"}{tab === "bills" ? " · " + money(rows.reduce((sum,b) => sum+(b.amount_paise ?? 0),0)) + " extracted total" : ""}{query ? " · search filters rows only" : ""}</span><span>Snapshot {data.as_of ? dateTime(data.as_of) : "—"}</span></footer>
+          {!(tlViews ? tlViews[allBillsView].bills.length : rows.length) && <div className="sd-empty"><FileText size={30}/><h3>No bills in this view.</h3><p>{isUploaderRole(profile.role) ? "Upload a PDF to send your first bill to the cashier." : profile.role === "cashier" ? query ? "Try a different search." : tab === "overview" ? "No pending submissions for this day. Search to find an earlier bill." : tab === "receivables" ? "Outstanding credit and insurance balances will appear here." : "Paid bills will appear here." : "Try another bill status, advisor, or search."}</p></div>}
+          <footer className="sd-ledger-footer"><span>{tlViews ? tlViews[allBillsView].bills.length : rows.length} matching bill{(tlViews ? tlViews[allBillsView].bills.length : rows.length) === 1 ? "" : "s"}{tab === "bills" ? " · " + money(rows.reduce((sum,b) => sum+(b.amount_paise ?? 0),0)) + " extracted total" : ""}{query ? " · search filters rows only" : ""}</span><span>Snapshot {data.as_of ? dateTime(data.as_of) : "—"}</span></footer>
         </section>
       </>}
     </main>

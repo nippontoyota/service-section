@@ -56,8 +56,10 @@ function customerName(text: string) {
     if (vehicle && vehicle.index && /^[A-Z .]+$/.test(line.slice(0,vehicle.index).trim())) return line.slice(0,vehicle.index).trim();
   }
   // Accessory invoice template: the detached customer-name value precedes Parts Details,
-  // sometimes with the Regn. No. value run onto the same line first (e.g. "50492\tSASI O T").
-  if (/Customer Name\s*\nCustomer Add\./i.test(text)) return text.match(/\n(?:\d+[\t ]*)?([A-Z][A-Z &.]*)\s*\nParts Details/i)?.[1] ?? "";
+  // sometimes with another detached column value run onto the same line first (a customer
+  // ID like "50492", or a registration number like "KL17AB9711" -- either way, something
+  // with a digit in it, which a plain name never has, separated by a space or tab).
+  if (/Customer Name\s*\nCustomer Add\./i.test(text)) return text.match(/\n(?:[A-Z0-9]*\d[A-Z0-9]*[\t ]+)?([A-Z][A-Z &.]*)\s*\nParts Details/i)?.[1] ?? "";
   return "";
 }
 
