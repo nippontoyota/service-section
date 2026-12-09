@@ -437,6 +437,7 @@
 .sd-status.is-credit{background:#f5c9d7;color:#6c2941}.sd-status.is-insurance{background:#eaf1f7;color:#31516b}
 .sd-status.is-waiting{background:#fdf0d5;color:#8a5a00}
 .sd-bill-group-declare{border:1px solid #e2e2e8;border-radius:8px;padding:10px 12px;margin:8px 0}
+.sd-bill-group-declare .sd-actions button[aria-pressed=true]{background:var(--sd-accent);color:#fff;border-color:var(--sd-accent)}
 .sd-bill-group-departments{display:flex;flex-wrap:wrap;gap:10px;margin-top:6px}
 @media print{
  @page{size:A5 landscape;margin:8mm}
