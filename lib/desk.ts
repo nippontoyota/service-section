@@ -1,4 +1,4 @@
-export type Role = "cashier" | "service_advisor" | "super_admin" | "security" | "team_leader" | "accessories" | "counter_sale" | "accounts_head" | "service_advisor_bp" | "bp_manager";
+export type Role = "cashier" | "service_advisor" | "super_admin" | "security" | "team_leader" | "accessories" | "counter_sale" | "accounts_head" | "service_advisor_bp" | "bp_team_leader";
 export type Branch = { id: string; code: string; name: string };
 export type Staff = { id: string; staff_id: string; full_name: string; role: Role; active: boolean; must_change_password: boolean; branch_id: string | null };
 // Roles that upload bills, own drafts, and can raise their own credit/insurance requests.
@@ -93,6 +93,11 @@ export function groupCustomers(bills: DeskBill[]) {
   }
   return [...groups.values()];
 }
+// A team_leader's "All bills" dashboard is narrower than desk_snapshot() itself: the RPC still
+// returns other uploader roles' bills once they carry a settlement, so the Approvals & follow-up
+// queue can find them -- but the general branch ledger should only ever show service_advisor work.
+export const teamLeaderBranchBills = (bills: DeskBill[], staff: Staff[]) =>
+  bills.filter(b => staff.find(p => p.id === b.uploaded_by)?.role === "service_advisor");
 export function report(snapshot: Snapshot, staffId = "") {
   const bills = snapshot.bills.filter(b => b.uploads?.confirmed_at && !isSupportingNote(b) && (!staffId || b.uploaded_by === staffId));
   const paid = bills.filter(b => isPaid(b, snapshot.payments));
