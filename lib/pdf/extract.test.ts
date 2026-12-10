@@ -73,6 +73,18 @@ test("A dealer-issued temporary registration is read as the vehicle number", asy
   assert.equal(result.bills[0].confidence.vehicleNo, "high");
 });
 
+test("A Bharat Series plate (digits first) is read as the vehicle number instead of falling back to a stray match elsewhere", async () => {
+ const doc = await PDFDocument.create();
+ const font = await doc.embedFont(StandardFonts.Helvetica);
+ const page = doc.addPage([500, 700]);
+ page.drawText("Reg. No. 24BH4490N", { font, size: 12, x: 20, y: 650 });
+ page.drawText("Delivery Date/Sale Reference: 30/11/2024/BL05", { font, size: 12, x: 20, y: 630 });
+ page.drawText("GSJ26-15595", { font, size: 12, x: 20, y: 610 });
+ const result = await extractBills(await doc.save());
+ assert.equal(result.bills[0].vehicleNo, "24BH4490N");
+ assert.equal(result.bills[0].confidence.vehicleNo, "high");
+});
+
 test("Accessories tax invoice template reads the detached customer name, repair order and Total Parts and Labour", async () => {
   const doc = await PDFDocument.create();
   const font = await doc.embedFont(StandardFonts.Helvetica);

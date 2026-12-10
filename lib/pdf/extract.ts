@@ -32,7 +32,10 @@ const VEHICLE = /\b[A-Z]{2}[\s.\-]?\d{1,2}[\s.\-]?[A-Z]{1,3}[\s.\-]?\d{1,4}\b/i;
 // registration instead, e.g. "T1126KL8166U" -- nothing like a normal plate,
 // so it needs its own pattern: T, digits, state code, digits, optional letter.
 const TEMP_VEHICLE = /\bT\d{3,5}[A-Z]{2}\d{3,5}[A-Z]?\b/i;
-const VEHICLE_OR_TEMP = new RegExp(`(?:${VEHICLE.source})|(?:${TEMP_VEHICLE.source})`, "i");
+// The all-India "Bharat Series" plate reads year+BH+number+letter(s), e.g.
+// "24BH4490N" -- starts with digits, so it matches neither pattern above.
+const BH_VEHICLE = /\b\d{2}[\s.\-]?BH[\s.\-]?\d{4}[\s.\-]?[A-Z]{1,2}\b/i;
+const VEHICLE_OR_TEMP = new RegExp(`(?:${VEHICLE.source})|(?:${TEMP_VEHICLE.source})|(?:${BH_VEHICLE.source})`, "i");
 
 function normalized(value: string) {
   return value.toUpperCase().replace(/[^A-Z0-9]/g, "");
@@ -191,7 +194,7 @@ export async function extractBills(data: Uint8Array) {
     const party = parties(text);
     const name = party.customerName;
     const vin = normalized(labelledVin || genericVin);
-    const vehicleNo = (labelledVehicle || genericVehicle).toUpperCase().trim();
+    const vehicleNo = (labelledVehicle || genericVehicle).toUpperCase().trim().replace(/\s+/g, " ");
 
     const invoice = invoiceReference(text);
     const job = reference(text, /job\s*card\s*(?:no|number)?/i) || text.match(/\b(?:GSJ|BPJ)\d{2}-\d{4,8}\b/i)?.[0] || reference(text, /repair\s*order\s*(?:no\.?|number)?/i) || "";
