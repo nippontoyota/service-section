@@ -55,7 +55,13 @@ export function sameCustomerBills(selected: DeskBill, bills: DeskBill[]) {
 export function cashierRows(snapshot: Snapshot, tab: string, day: string, query: string) {
   const search = query.trim().toLowerCase();
   return snapshot.bills.filter(b => {
-    if (!b.uploads?.confirmed_at || !cashierAccessible(b)) return false;
+    const s = b.settlement;
+    // cashierAccessible gates whether a bill is *collectible* (false until the
+    // cashier acknowledges a freshly TL-approved request) -- but the cashier
+    // still needs to see the bill in their ledger to reach that acknowledgment
+    // button in the first place, or it can never be accepted.
+    const awaitingAcknowledgment = s?.state === "approved" && !s.revoked && !s.acknowledged_at;
+    if (!b.uploads?.confirmed_at || (!cashierAccessible(b) && !awaitingAcknowledgment)) return false;
     const paid = isPaid(b, snapshot.payments) || isSupportingNote(b);
     const inView = tab === "archive" ? paid : tab === "receivables" ? !paid && Boolean(b.settlement) : !paid && !releaseCleared(b, snapshot.payments);
     // Search spans submitted history, including released receivables and paid bills.

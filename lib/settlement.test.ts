@@ -23,6 +23,20 @@ test("today uses submission date, search spans all dates and repeated tokens sta
  assert.equal(sameVehicleBills(data.bills[0], data.bills).length, 1);
 });
 
+test("a freshly TL-approved, unacknowledged bill still appears so the cashier can accept it", () => {
+ const data = fixtureSnapshot(); data.payments = [];
+ const bill = data.bills[0], cashier = data.staff.find(p => p.role === "cashier")!;
+ bill.uploads!.confirmed_at = "2026-11-19T06:00:00Z";
+ bill.settlement = { id: crypto.randomUUID(), number: 1, kind: "credit", state: "approved", details: { responsibleStaff: cashier.full_name }, revoked: false, created_at: new Date().toISOString(), recorded_by: cashier.id };
+ assert.ok(cashierRows(data, "receivables", "2026-11-20", "").some(b => b.id === bill.id), "shows under receivables regardless of submission day, before acknowledgment");
+ assert.equal(cashierRows(data, "overview", "2026-11-19", "").some(b => b.id === bill.id), true, "still shows under overview for its own submission day");
+ assert.equal(cashierRows(data, "overview", "2026-11-20", "").some(b => b.id === bill.id), false, "overview stays scoped to the selected day");
+ bill.settlement.acknowledged_at = new Date().toISOString();
+ assert.ok(cashierRows(data, "receivables", "2026-11-20", "").some(b => b.id === bill.id), "still visible once acknowledged");
+ bill.settlement = { ...bill.settlement, state: "pending", acknowledged_at: undefined };
+ assert.equal(cashierRows(data, "receivables", "2026-11-20", "").some(b => b.id === bill.id), false, "a bill still awaiting TL approval stays hidden from the cashier");
+});
+
 test("legacy insurance release permission is preserved and respects payment reversal", () => {
  let data = fixtureSnapshot(); data.payments = [];
  const bill = data.bills[0], cashier = data.staff.find(p => p.role === "cashier")!, admin = data.staff.find(p => p.role === "super_admin")!;
