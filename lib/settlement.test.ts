@@ -42,7 +42,7 @@ test("legacy insurance release permission is preserved and respects payment reve
  const bill = data.bills[0], cashier = data.staff.find(p => p.role === "cashier")!, admin = data.staff.find(p => p.role === "super_admin")!;
  bill.settlement = { id: crypto.randomUUID(), number: 1, kind: "insurance", state: "legacy_approved", details: { insurer: "Legacy insurer" }, revoked: false, created_at: new Date().toISOString(), recorded_by: cashier.id };
  bill.customer_share_paise = 200000;
- data = demoSettlement(data, cashier, normalizeSettlementRequest({ action: "collect_batch", requestId: crypto.randomUUID(), entries: [{ billId: bill.id, amountPaise: 200000 }], payer: "customer", details: {}, method: "Cash" }));
+ data = demoSettlement(data, cashier, normalizeSettlementRequest({ action: "collect_batch", requestId: crypto.randomUUID(), entries: [{ billId: bill.id, amountPaise: 200000, method: "Cash" }], payer: "customer", details: {} }));
  assert.equal(payerBalance(data.bills[0], data.payments), 0);
  assert.equal(payerBalance(data.bills[0], data.payments, "insurer"), 1800000);
  assert.equal(balance(data.bills[0], data.payments), 1800000);
@@ -56,9 +56,9 @@ test("legacy insurance release permission is preserved and respects payment reve
 test("combined demo collection is atomic and validates amounts, references and approvals", () => {
  const data = fixtureSnapshot(); data.payments = [];
  const cashier = data.staff.find(p => p.role === "cashier")!;
- const body = { action: "collect_batch", requestId: crypto.randomUUID(), entries: [{ billId: data.bills[0].id, amountPaise: data.bills[0].amount_paise! }, { billId: data.bills[2].id, amountPaise: data.bills[2].amount_paise! }], payer: "customer", method: "GPay", transactionId: "0001", details: {} };
+ const body = { action: "collect_batch", requestId: crypto.randomUUID(), entries: [{ billId: data.bills[0].id, amountPaise: data.bills[0].amount_paise!, method: "GPay", transactionId: "0001" }, { billId: data.bills[2].id, amountPaise: data.bills[2].amount_paise!, method: "GPay", transactionId: "0001" }], payer: "customer", details: {} };
  assert.equal(sameCustomerBills(data.bills[0], data.bills).length, 2);
- const wrongCustomer = { ...body, entries: [body.entries[0], { billId: data.bills[1].id, amountPaise: data.bills[1].amount_paise! }] };
+ const wrongCustomer = { ...body, entries: [body.entries[0], { billId: data.bills[1].id, amountPaise: data.bills[1].amount_paise!, method: "GPay", transactionId: "0001" }] };
  assert.throws(() => demoSettlement(data, cashier, normalizeSettlementRequest(wrongCustomer)), /one customer/);
  assert.equal(data.payments.length, 0);
  const unread = structuredClone(data); unread.bills[2].invoice_date = null;
@@ -74,10 +74,21 @@ test("combined demo collection is atomic and validates amounts, references and a
  assert.deepEqual(demoSettlement(next, cashier, normalizeSettlementRequest(body)), next, "retry does not duplicate payments");
  const credit = { ...body, action: "arrange", kind: "credit", details: { approvedBy: "Manager", approvedOn: "2026-11-28", dueDate: "2026-12-01" } };
  assert.throws(() => demoSettlement(data, cashier, normalizeSettlementRequest(credit)), /Refresh/);
- assert.throws(() => normalizeSettlementRequest({ ...body, transactionId: " " }), /required/);
+ assert.throws(() => normalizeSettlementRequest({ ...body, entries: body.entries.map(e => ({ ...e, transactionId: " " })) }), /required/);
  assert.throws(() => normalizeSettlementRequest({ ...body, action: "arrange", kind: "credit" }), /approver/);
- assert.throws(() => normalizeSettlementRequest({ ...body, entries: [body.entries[0], body.entries[0]] }), /only be selected once/);
  assert.throws(() => normalizeSettlementRequest({ ...body, entries: [{ ...body.entries[0], amountPaise: -1 }] }), /Invalid/);
+ // A bill can now repeat across entries -- that's how a split payment across methods
+ // works -- as long as the entries for that bill together cover what's due.
+ const ordinary = data.bills[1];
+ const split = { action: "collect_batch", requestId: crypto.randomUUID(), payer: "customer", details: {},
+  entries: [{ billId: ordinary.id, amountPaise: Math.floor(ordinary.amount_paise! / 2), method: "Cash" }, { billId: ordinary.id, amountPaise: ordinary.amount_paise! - Math.floor(ordinary.amount_paise! / 2), method: "GPay", transactionId: "9999" }] };
+ const splitResult = demoSettlement(data, cashier, normalizeSettlementRequest(split));
+ const splitPayments = splitResult.payments.filter(p => p.bill_id === ordinary.id);
+ assert.equal(splitPayments.length, 2);
+ assert.deepEqual(new Set(splitPayments.map(p => p.method)), new Set(["Cash", "GPay"]));
+ assert.equal(splitResult.bills.find(b => b.id === ordinary.id)!.status, "paid");
+ const short = { ...split, requestId: crypto.randomUUID(), entries: [{ ...split.entries[0] }] };
+ assert.throws(() => demoSettlement(data, cashier, normalizeSettlementRequest(short)), /credit form for part payment/);
  assert.equal(rupees("2000.01"), 200001);
  for (const value of ["1e3", "NaN", "-1", "1.234", ""]) assert.throws(() => rupees(value));
  const missing: DeskBill = { ...data.bills[0], amount_paise: null };

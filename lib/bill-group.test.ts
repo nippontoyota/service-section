@@ -64,7 +64,7 @@ test("cashier collection and approval are held while a bill's group is still wai
   const cashier = data.staff.find(p => p.role === "cashier")!;
   demoDeclareBillGroups(data, advisor, [a], { [a.id]: { hasOtherBills: true, departments: ["accessories"], totalCount: 2 } });
   assert.throws(() => demoAction(data, cashier, "approve", a.id), /Other departments/);
-  assert.throws(() => demoSettlement(data, cashier, normalizeSettlementRequest({ action: "collect_batch", requestId: crypto.randomUUID(), entries: [{ billId: a.id, amountPaise: a.amount_paise }], payer: "customer", method: "Cash", details: {} })), /Other departments/);
+  assert.throws(() => demoSettlement(data, cashier, normalizeSettlementRequest({ action: "collect_batch", requestId: crypto.randomUUID(), entries: [{ billId: a.id, amountPaise: a.amount_paise, method: "Cash" }], payer: "customer", details: {} })), /Other departments/);
   const released = demoReleaseBillGroup(data, advisor, a.group!.id, "Customer is leaving");
   const approved = demoAction(released, cashier, "approve", a.id);
   assert.equal(approved.bills.find(b => b.id === a.id)!.approval_status, "approved");

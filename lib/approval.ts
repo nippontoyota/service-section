@@ -1,7 +1,11 @@
 import { balance, collected, customerKey, indiaDate, isSupportingNote, isUploaderRole, type DeskBill, type Snapshot, type Staff } from './desk';
 import { payerCollected, vehicleKey, type Settlement, type SettlementDetails } from './settlement';
 
-export const approvalActions = ['save_request', 'submit_request', 'approve_request', 'return_request', 'acknowledge_request', 'add_followup', 'set_bill_route'] as const;
+export const approvalActions = ['save_request', 'submit_request', 'approve_request', 'return_request', 'acknowledge_request', 'add_followup', 'set_bill_route', 'issue_receipt'] as const;
+// A case is fully paid once every bill under it is either paid in full or a
+// no-collection supporting note -- the gate before a Team Leader can issue a receipt.
+export const settlementFullyPaid = (bills: DeskBill[], payments: Snapshot['payments']) =>
+  bills.every(b => isSupportingNote(b) || (b.amount_paise !== null && b.approval_status === 'approved' && collected(b, payments) === b.amount_paise));
 export type ApprovalState = 'draft' | 'pending' | 'returned' | 'approved' | 'legacy_approved' | 'revoked';
 export type ApprovalEntry = { billId: string; insurerPaise?: number; creditPaise?: number };
 export type Followup = { id: string; actorName: string; createdAt: string; contact: string; note: string; promisedDate: string; nextDate: string };
@@ -108,6 +112,10 @@ export function demoApproval(snapshot: Snapshot, actor: Staff, r: ApprovalReques
     } else if (r.action === 'add_followup') {
       if (actor.role !== 'team_leader' || !['approved', 'legacy_approved'].includes(approvalState(s!))) throw new Error('Approved case and Team Leader required');
       s!.followups = [...(s!.followups || []), { ...r.followup, id: r.requestId, actorName: actor.full_name, createdAt: now }];
+    } else if (r.action === 'issue_receipt') {
+      if (actor.role !== 'team_leader' || !arrangementApproved(s) || s!.revoked) throw new Error('Approved case and Team Leader required');
+      if (!settlementFullyPaid(bills, next.payments)) throw new Error('Every bill in this case must be fully paid first');
+      if (!s!.receipt_number) { s!.receipt_number = Math.max(0, ...next.bills.map(b => b.settlement?.receipt_number || 0)) + 1; s!.receipt_issued_at = now; s!.receipt_issued_by = actor.id; }
     }
     if (s) {
       if (r.action !== 'save_request') s.revision = (s.revision || 0) + 1;

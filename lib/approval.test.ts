@@ -21,7 +21,7 @@ test('advisor request, TL correction and approval, cashier collection and follow
  const entries=[{billId:id,insurerPaise:1800000}];
  act(advisor,'save_request',{kind:'insurance',details,entries});
  assert.equal(releaseCleared(data.bills[0],[]),false);
- const collect=()=>demoSettlement(data,cashier,normalizeSettlementRequest({action:'collect_batch',requestId:crypto.randomUUID(),entries:[{billId:id,amountPaise:200000}],payer:'customer',method:'Cash',details:{}}));
+ const collect=()=>demoSettlement(data,cashier,normalizeSettlementRequest({action:'collect_batch',requestId:crypto.randomUUID(),entries:[{billId:id,amountPaise:200000,method:'Cash'}],payer:'customer',details:{}}));
  assert.throws(collect,/TL approval/);
  assert.throws(()=>demoAction(data,cashier,'approve',id),/TL approval/);
  act(advisor,'submit_request');
@@ -40,8 +40,35 @@ test('advisor request, TL correction and approval, cashier collection and follow
  act(tl,'add_followup',{followup:{contact:'Claims desk',note:'Called insurer',nextDate:'2099-01-01',promisedDate:'2099-01-03'}});
  assert.equal(data.bills[0].settlement!.followups!.length,1);
  assert.equal(payerBalance(data.bills[0],data.payments,'insurer'),1800000);
- assert.throws(()=>demoSettlement(data,tl,normalizeSettlementRequest({action:'collect_batch',requestId:crypto.randomUUID(),entries:[{billId:id,amountPaise:100}],payer:'insurer',method:'Cash',details:{}})),/Cashier/);
+ assert.throws(()=>demoSettlement(data,tl,normalizeSettlementRequest({action:'collect_batch',requestId:crypto.randomUUID(),entries:[{billId:id,amountPaise:100,method:'Cash'}],payer:'insurer',details:{}})),/Cashier/);
  assert.equal(arrangementApproved({...data.bills[0].settlement!,revoked:true}),false);
+});
+
+test('team leader can only issue a receipt once every bill in the case is fully paid, and issuing twice is a no-op', () => {
+ let data=fixtureSnapshot(); data.payments=[]; data.bills=[{...data.bills[0],approval_status:'pending',approved_by:null,approved_at:null,settlement:undefined}];
+ const advisor=data.staff.find(p=>p.role==='service_advisor')!, tl=data.staff.find(p=>p.role==='team_leader')!, cashier=data.staff.find(p=>p.role==='cashier')!;
+ const id=data.bills[0].id, amount=data.bills[0].amount_paise!;
+ const details={contactPerson:'Customer',contactNumber:'+919876543210',responsibleStaffId:advisor.id,dueDate:'2099-12-01',remarks:'Needs parts'};
+ const act=(actor: typeof advisor, action: string, extra: Record<string, unknown>={})=>{
+  const s=data.bills[0].settlement;
+  const request=normalizeApprovalRequest({action,requestId:crypto.randomUUID(),settlementId:s?.id,revision:s?.revision,...extra});
+  data=demoApproval(data,actor,request);return request;
+ };
+ const entries=[{billId:id,creditPaise:amount}];
+ act(advisor,'save_request',{kind:'credit',details,entries});act(advisor,'submit_request');
+ act(tl,'approve_request',{kind:'credit',details,entries});
+ assert.throws(()=>act(tl,'issue_receipt'),/fully paid/,'not yet acknowledged, so approval_status is still pending');
+ act(cashier,'acknowledge_request');
+ assert.throws(()=>act(tl,'issue_receipt'),/fully paid/,'approved but nothing collected yet');
+ assert.throws(()=>act(cashier,'issue_receipt'),/Team Leader/,'only the team leader can issue a receipt');
+ data=demoSettlement(data,cashier,normalizeSettlementRequest({action:'collect_batch',requestId:crypto.randomUUID(),entries:[{billId:id,amountPaise:amount,method:'Cash'}],payer:'customer',details:{}}));
+ assert.equal(data.bills[0].status,'paid');
+ act(tl,'issue_receipt');
+ const issued=data.bills[0].settlement!.receipt_number;
+ assert.ok(issued,'a receipt number was assigned');
+ assert.ok(data.bills[0].settlement!.receipt_issued_at);
+ act(tl,'issue_receipt');
+ assert.equal(data.bills[0].settlement!.receipt_number,issued,'issuing again is a no-op, not a new number');
 });
 
 test('accessories and counter sale staff get the same draft-request parity as service advisors', () => {

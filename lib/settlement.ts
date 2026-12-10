@@ -6,13 +6,14 @@ export type SettlementDetails = {
   approvedBy?: string; approvedOn?: string; dueDate?: string; remarks?: string;
   followup1?: string; followup2?: string;
 };
-export type Settlement = { state?: ApprovalState; revision?: number; advisor_name?: string; approved_name?: string; approved_by?: string; approved_at?: string; acknowledged_at?: string; return_reason?: string; proposal?: ApprovalEntry[]; followups?: Followup[]; submitted_snapshot?: unknown; approved_snapshot?: unknown; id: string; number: number; kind: "insurance" | "credit"; details: SettlementDetails; revoked: boolean; created_at: string; recorded_by: string | null };
-export type SettlementEntry = { billId: string; amountPaise: number; customerSharePaise?: number };
+export type Settlement = { state?: ApprovalState; revision?: number; advisor_name?: string; approved_name?: string; approved_by?: string; approved_at?: string; acknowledged_at?: string; return_reason?: string; proposal?: ApprovalEntry[]; followups?: Followup[]; submitted_snapshot?: unknown; approved_snapshot?: unknown; id: string; number: number; kind: "insurance" | "credit"; details: SettlementDetails; revoked: boolean; created_at: string; recorded_by: string | null; receipt_number?: number | null; receipt_issued_at?: string | null; receipt_issued_by?: string | null };
+// method/transactionId travel per entry (per payment line), not once for the whole
+// batch, so one bill's payment can be split across several methods in one submission.
+export type SettlementEntry = { billId: string; amountPaise: number; method: string; transactionId: string | null; customerSharePaise?: number };
 export type SettlementRequest = {
   action: "collect_batch" | "arrange" | "update_settlement" | "revoke_settlement";
   requestId: string; entries: SettlementEntry[]; payer: "customer" | "insurer";
   kind?: "insurance" | "credit"; settlementId?: string; details: SettlementDetails;
-  method: string; transactionId: string | null;
 };
 export const vehicleKey = (value: string) => value.toUpperCase().replace(/[^A-Z0-9]/g, "");
 export const submittedDay = (bill: DeskBill) => bill.uploads?.confirmed_at ? indiaDate(bill.uploads.confirmed_at) : "";
@@ -80,12 +81,15 @@ export function normalizeSettlementRequest(body: Record<string, unknown>): Settl
   if (!["collect_batch", "arrange", "update_settlement", "revoke_settlement"].includes(String(body.action))) throw new Error("Unknown settlement operation");
   if (typeof body.requestId !== "string" || !/^[0-9a-f-]{36}$/i.test(body.requestId)) throw new Error("Collection reference required");
   if (!Array.isArray(body.entries) || body.entries.length > 100 || ((body.action === "arrange" || body.action === "collect_batch") && !body.entries.length)) throw new Error("Select between 1 and 100 bills");
-  const entries = body.entries.map((entry: SettlementEntry) => {
+  // A bill can repeat across entries -- that's how one bill's payment splits across
+  // several methods in one submission -- so each entry carries its own method/reference.
+  const entries = body.entries.map((entry: SettlementEntry & { otherMethod?: unknown }) => {
     if (!entry || typeof entry.billId !== "string" || !Number.isSafeInteger(entry.amountPaise) || entry.amountPaise < 0 || entry.amountPaise > 100000000000) throw new Error("Invalid bill allocation");
     if (entry.customerSharePaise !== undefined && (!Number.isSafeInteger(entry.customerSharePaise) || entry.customerSharePaise < 0 || entry.customerSharePaise > 100000000000)) throw new Error("Invalid customer share");
-    return { billId: entry.billId, amountPaise: entry.amountPaise, ...(entry.customerSharePaise !== undefined ? { customerSharePaise: entry.customerSharePaise } : {}) };
+    const method = entry.amountPaise > 0 ? paymentMethod(entry.method, entry.otherMethod) : "";
+    return { billId: entry.billId, amountPaise: entry.amountPaise, method, transactionId: entry.amountPaise > 0 ? transactionId(entry.transactionId, method) : null,
+      ...(entry.customerSharePaise !== undefined ? { customerSharePaise: entry.customerSharePaise } : {}) };
   });
-  if (new Set(entries.map(e => e.billId)).size !== entries.length) throw new Error("A bill can only be selected once");
   if (body.payer !== "customer" && body.payer !== "insurer") throw new Error("Select the payer");
   if (body.action === "arrange" && !["insurance", "credit"].includes(String(body.kind))) throw new Error("Select insurance or credit");
   const details: SettlementDetails = {};
@@ -101,12 +105,10 @@ export function normalizeSettlementRequest(body: Record<string, unknown>): Settl
     if (body.kind === "credit" && (!details.approvedBy || !details.approvedOn || !details.dueDate || details.dueDate < details.approvedOn)) throw new Error("Outside approver, approval date and valid due date required");
   }
   if (body.action === "revoke_settlement" && !details.remarks) throw new Error("A correction reason is required");
-  const hasMoney = entries.some(e => e.amountPaise > 0);
-  if (body.action === "collect_batch" && !hasMoney) throw new Error("Enter an amount to collect");
-  const method = hasMoney ? paymentMethod(body.method, body.otherMethod) : "";
+  if (body.action === "collect_batch" && !entries.some(e => e.amountPaise > 0)) throw new Error("Enter an amount to collect");
   return { action: body.action as SettlementRequest["action"], requestId: body.requestId, entries, payer: body.payer,
     kind: body.kind as SettlementRequest["kind"], settlementId: typeof body.settlementId === "string" ? body.settlementId : undefined,
-    details, method, transactionId: hasMoney ? transactionId(body.transactionId, method) : null };
+    details };
 }
 
 export function demoSettlement(snapshot: Snapshot, actor: Staff, request: SettlementRequest): Snapshot {
@@ -131,12 +133,15 @@ export function demoSettlement(snapshot: Snapshot, actor: Staff, request: Settle
       if (!arrangementApproved(bill.settlement)) throw new Error("TL approval required");
       if (bill.group && bill.group.status !== "complete") throw new Error("Other departments still need to upload this customer's linked bills before payment can be collected");
       if (entry.amountPaise > payerBalance(bill, next.payments, request.payer)!) throw new Error("Collection exceeds the outstanding balance");
-      if (!bill.settlement && entry.amountPaise !== payerBalance(bill, next.payments)) throw new Error("Use a credit form for part payment");
       if (next.bills.some(b => b.id !== bill.id && b.approval_status === "approved" && b.invoice_reference?.trim().toUpperCase() === bill.invoice_reference?.trim().toUpperCase())) throw new Error("This invoice has already been approved");
       bill.approval_status = "approved"; bill.approved_at ||= now; bill.approved_by ||= actor.id;
-      if (entry.amountPaise > 0) next.payments.push({ id: crypto.randomUUID(), bill_id: bill.id, amount_paise: entry.amountPaise, payer: request.payer, collection_id: request.requestId, method: request.method, transaction_id: request.transactionId, occurred_at: now, recorded_at: now, recorded_by: actor.id, source: "cashier", reversal_of: null, reason: null });
+      if (entry.amountPaise > 0) next.payments.push({ id: crypto.randomUUID(), bill_id: bill.id, amount_paise: entry.amountPaise, payer: request.payer, collection_id: request.requestId, method: entry.method, transaction_id: entry.transactionId, occurred_at: now, recorded_at: now, recorded_by: actor.id, source: "cashier", reversal_of: null, reason: null });
       bill.status = isPaid(bill, next.payments) ? "paid" : "ready";
     }
+    // An ordinary bill (no settlement) must still be fully settled within this one
+    // submission -- it just no longer has to be a single payment line -- so this is
+    // checked once across all of this request's entries, not per entry.
+    if (request.action === "collect_batch") for (const bill of new Set(bills)) if (!bill.settlement && payerBalance(bill, next.payments, request.payer) !== 0) throw new Error("Use a credit form for part payment");
   }
   for (const bill of bills) next.audit.unshift({ id: crypto.randomUUID(), bill_id: bill.id, actor_id: actor.id, action: request.action, created_at: now, detail: { requestId: request.requestId, request } });
   next.as_of = now;
