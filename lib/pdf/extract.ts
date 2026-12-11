@@ -36,6 +36,12 @@ const TEMP_VEHICLE = /\bT\d{3,5}[A-Z]{2}\d{3,5}[A-Z]?\b/i;
 // "24BH4490N" -- starts with digits, so it matches neither pattern above.
 const BH_VEHICLE = /\b\d{2}[\s.\-]?BH[\s.\-]?\d{4}[\s.\-]?[A-Z]{1,2}\b/i;
 const VEHICLE_OR_TEMP = new RegExp(`(?:${VEHICLE.source})|(?:${TEMP_VEHICLE.source})|(?:${BH_VEHICLE.source})`, "i");
+// Some DMS exports record an older vehicle's registration without the usual
+// district-letter group (e.g. "KL686006" instead of "KL07AB1234"). Too loose
+// to risk scanning the whole document for -- a blind match could latch onto
+// any unrelated 2-letter-code-then-digits token -- so it is only ever tried
+// right after a trusted vehicle/registration label, on that label's own line.
+const LEGACY_VEHICLE = /\b[A-Z]{2}[\s.\-]?\d{4,8}\b/i;
 
 function normalized(value: string) {
   return value.toUpperCase().replace(/[^A-Z0-9]/g, "");
@@ -45,6 +51,30 @@ function labelledValue(text: string, labels: string[], value: RegExp) {
   for (const label of labels) {
     const match = text.match(new RegExp(`(?:${label})\\s*[:#.-]?\\s*(${value.source})`, "i"));
     if (match?.[1]) return match[1].trim();
+  }
+  return "";
+}
+
+// Same as labelledValue, but confined to a single line so the label can never
+// reach across a line break into an unrelated field's value.
+function labelledValueSameLine(text: string, labels: string[], value: RegExp) {
+  for (const line of text.split("\n")) {
+    for (const label of labels) {
+      const match = line.match(new RegExp(`(?:${label})[ \\t]*[:#.-]?[ \\t]*(${value.source})`, "i"));
+      if (match?.[1]) return match[1].trim();
+    }
+  }
+  return "";
+}
+
+// A document-wide scan with no trusted label has to stay within one line --
+// otherwise two unrelated fields that happen to sit on adjacent lines (e.g.
+// the tail of a date field and the head of a reference number) can be
+// stitched together into a single false match.
+function firstLineMatch(text: string, pattern: RegExp) {
+  for (const line of text.split("\n")) {
+    const match = line.match(pattern);
+    if (match) return match[0];
   }
   return "";
 }
@@ -189,8 +219,10 @@ export async function extractBills(data: Uint8Array) {
     const labelledVin = labelledValue(text, ["VIN", "chassis\\s*(?:no|number)"], VIN);
     const joinedVin = text.replace(/\b([A-HJ-NPR-Z0-9]{16})\s*\n\s*([A-HJ-NPR-Z0-9])\b/g, "$1$2");
     const genericVin = joinedVin.match(VIN)?.[0] ?? "";
-    const labelledVehicle = labelledValue(text, ["vehicle\\s*(?:no|number)", "registration\\s*(?:no|number)", "reg\\.?\\s*no"], VEHICLE_OR_TEMP);
-    const genericVehicle = text.match(VEHICLE)?.[0] ?? "";
+    const vehicleLabels = ["vehicle\\s*(?:no|number)", "registration\\s*(?:no|number)", "reg\\.?\\s*no"];
+    const labelledVehicle = labelledValue(text, vehicleLabels, VEHICLE_OR_TEMP)
+      || labelledValueSameLine(text, vehicleLabels, LEGACY_VEHICLE);
+    const genericVehicle = firstLineMatch(text, VEHICLE);
     const party = parties(text);
     const name = party.customerName;
     const vin = normalized(labelledVin || genericVin);

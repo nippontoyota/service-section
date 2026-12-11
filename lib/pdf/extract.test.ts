@@ -85,6 +85,29 @@ test("A Bharat Series plate (digits first) is read as the vehicle number instead
  assert.equal(result.bills[0].confidence.vehicleNo, "high");
 });
 
+test("A legacy registration with no district-letter group (e.g. KL686006) is read from its own label, not stitched together from unrelated fields on the next lines", async () => {
+  const doc = await PDFDocument.create();
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const page = doc.addPage([500, 700]);
+  page.drawText("Tax Invoice No./Sales Invoice Reg. No. KL686006", { font, size: 12, x: 20, y: 650 });
+  page.drawText("Delivery Date/Sale 29/09/2015/MV01", { font, size: 12, x: 20, y: 630 });
+  page.drawText("GSJ26-15534", { font, size: 12, x: 20, y: 610 });
+  const result = await extractBills(await doc.save());
+  assert.equal(result.bills[0].vehicleNo, "KL686006");
+  assert.equal(result.bills[0].confidence.vehicleNo, "high");
+});
+
+test("With no vehicle label at all, a blind scan never stitches a match across a line break", async () => {
+  const doc = await PDFDocument.create();
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const page = doc.addPage([500, 700]);
+  page.drawText("Delivery Date/Sale 29/09/2015/MV01", { font, size: 12, x: 20, y: 650 });
+  page.drawText("GSJ26-15534", { font, size: 12, x: 20, y: 630 });
+  const result = await extractBills(await doc.save());
+  assert.equal(result.bills[0].vehicleNo, "");
+  assert.equal(result.bills[0].confidence.vehicleNo, "missing");
+});
+
 test("Accessories tax invoice template reads the detached customer name, repair order and Total Parts and Labour", async () => {
   const doc = await PDFDocument.create();
   const font = await doc.embedFont(StandardFonts.Helvetica);
@@ -113,7 +136,10 @@ test("Accessories tax invoice template reads the detached customer name, repair 
 });
 
 test("Shared owner IDs link service and coverage documents without grouping providers together", {
-  skip: samples.length === 0 || !samples.every(([file]) => existsSync("bills/" + file)),
+  // This test's assertions (group count, named warranty files, exact totals) are tied to one
+  // specific 10-sample corpus -- a different or partial samples/private/bill-expectations.json
+  // (e.g. a single newly reported sample) must still skip rather than run with wrong expectations.
+  skip: samples.length !== 10 || !samples.every(([file]) => existsSync("bills/" + file)),
 }, async () => {
   const bills: DeskBill[] = await Promise.all(samples.map(async ([file]) => {
     const b = (await sample(file)).bills[0];
