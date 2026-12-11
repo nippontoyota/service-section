@@ -64,10 +64,12 @@ export function cashierRows(snapshot: Snapshot, tab: string, day: string, query:
     const awaitingAcknowledgment = s?.state === "approved" && !s.revoked && !s.acknowledged_at;
     if (!b.uploads?.confirmed_at || (!cashierAccessible(b) && !awaitingAcknowledgment)) return false;
     const paid = isPaid(b, snapshot.payments) || isSupportingNote(b);
-    const inView = tab === "archive" ? paid : tab === "receivables" ? !paid && Boolean(b.settlement) : !paid && !releaseCleared(b, snapshot.payments);
+    // "daily" is the end-of-day report: every bill submitted on the chosen date,
+    // pending or paid, so the cashier can hand a complete day's record to a manager.
+    const inView = tab === "archive" ? paid : tab === "receivables" ? !paid && Boolean(b.settlement) : tab === "daily" ? true : !paid && !releaseCleared(b, snapshot.payments);
     // Search spans submitted history, including released receivables and paid bills.
     if (search) return [b.token_number, b.customer_name, b.customer_reference, b.vehicle_no_display, b.vin, b.invoice_reference, b.job_card_reference].some(v => v?.toLowerCase().includes(search));
-    return inView && (tab !== "overview" || submittedDay(b) === day);
+    return inView && ((tab !== "overview" && tab !== "daily") || submittedDay(b) === day);
   });
 }
 export function rupees(value: string) {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { fixtureSnapshot } from "./test-fixtures";
-import { balance, cashierDailyReport, indiaDate, type DeskBill } from "./desk";
+import { balance, cashierDailyReport, indiaDate, isPaid, type DeskBill } from "./desk";
 import { cashierRows, demoSettlement, normalizeSettlementRequest, payerBalance, releaseCleared, rupees, sameCustomerBills, sameVehicleBills } from "./settlement";
 import { demoAction } from "./desk-demo";
 import { gatePassDocument } from "./gate-pass-document";
@@ -21,6 +21,17 @@ test("today uses submission date, search spans all dates and repeated tokens sta
  assert.equal(sameVehicleBills(data.bills[0], data.bills).length, 2);
  data.bills[0].vehicle_no_display = data.bills[2].vehicle_no_display = "";
  assert.equal(sameVehicleBills(data.bills[0], data.bills).length, 1);
+});
+
+test("daily report shows both pending and paid bills submitted on the chosen day, scoped to that day", () => {
+ const data = fixtureSnapshot();
+ const today = indiaDate();
+ assert.ok(isPaid(data.bills[0], data.payments), "fixture bill 0 is paid by default");
+ assert.equal(isPaid(data.bills[2], data.payments), false, "fixture bill 2 is unpaid by default");
+ const rows = cashierRows(data, "daily", today, "");
+ assert.ok(rows.some(b => b.id === data.bills[0].id), "paid bill for the day is included");
+ assert.ok(rows.some(b => b.id === data.bills[2].id), "pending bill for the day is included");
+ assert.equal(cashierRows(data, "daily", "2026-01-01", "").length, 0, "a different day shows neither");
 });
 
 test("a freshly TL-approved, unacknowledged bill still appears so the cashier can accept it", () => {
