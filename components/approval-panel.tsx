@@ -26,6 +26,18 @@ export function ApprovalPanel({ bill, snapshot, actor, busy, onSubmit, demo = fa
   const [amounts, setAmounts] = useState<Record<string, string>>(savedAmounts);
   const [editingTerms, setEditingTerms] = useState(false), [rejecting, setRejecting] = useState(false);
   const amountFor = (b: DeskBill) => amounts[b.id] ?? String((kind === 'insurance' ? (isWarrantyClaim ? 0 : Math.min(200000, b.amount_paise || 0)) : balance(b, snapshot.payments) || 0) / 100);
+  // Liability Letter mode is a pure data-entry calculator: it only ever writes into the
+  // existing `amounts`/"Customer pays" state above, never a separate field — the underlying
+  // insurerPaise = total - customerPays math and defaults are unchanged, confirmed with the branch.
+  const [liabilityMode, setLiabilityMode] = useState<Record<string, boolean>>({});
+  const [approvedAmount, setApprovedAmount] = useState<Record<string, string>>({});
+  const liabilityNote = (b: DeskBill, approvedPaise: number) => `insurer approved ${money(approvedPaise)} of ${money(b.amount_paise)} (difference ${money(Math.max(0, (b.amount_paise || 0) - approvedPaise))}).`;
+  const withLiabilityNote = (remarks: string, b: DeskBill, note: string | null) => {
+    const marker = `Liability Letter (${b.invoice_reference || b.id}):`;
+    const lines = remarks.split('\n').filter(line => !line.trim().startsWith(marker));
+    if (note) lines.push(`${marker} ${note}`);
+    return lines.join('\n').trim();
+  };
   const [reason, setReason] = useState('');
   const [error, setError] = useState('');
   const [followup, setFollowup] = useState({ contact: s?.details.contactPerson || '', note: '', promisedDate: '', nextDate: '' });
@@ -69,6 +81,22 @@ export function ApprovalPanel({ bill, snapshot, actor, busy, onSubmit, demo = fa
         <div className="sd-allocations">{related.map(b => <div className="sd-approval-invoice" key={b.id}><label><input type="checkbox" checked={selected.includes(b.id)} disabled={busy || Boolean(s && !s.revoked)} onChange={e => setSelected(v => e.target.checked ? [...v, b.id] : v.filter(id => id !== b.id))}/>{b.invoice_reference} · {money(b.amount_paise)}<small>{b.invoice_date} · Job {b.job_card_reference || '—'} · {b.vehicle_no_display}</small></label>
           <label>{kind === 'insurance' ? 'Customer pays (₹)' : 'Requested credit (₹)'}<input type="number" min="0" step="0.01" max={(b.amount_paise || 0) / 100} disabled={busy || !selected.includes(b.id)} value={amountFor(b)} onChange={e => setAmounts(v => ({ ...v, [b.id]: e.target.value }))}/></label>
           <small>{kind === 'insurance' ? 'Insurer pays' : 'Required at cashier'}: {money(Math.max(0, (kind === 'insurance' ? b.amount_paise || 0 : balance(b, snapshot.payments) || 0) - Math.round(Number(amountFor(b)) * 100)))}</small>
+          {kind === 'insurance' && <label className="sd-liability-toggle"><input type="checkbox" disabled={busy || !selected.includes(b.id)} checked={Boolean(liabilityMode[b.id])} onChange={e => {
+            const checked = e.target.checked;
+            setLiabilityMode(v => ({ ...v, [b.id]: checked }));
+            if (!checked) { setApprovedAmount(v => ({ ...v, [b.id]: '' })); setDetails(d => ({ ...d, remarks: withLiabilityNote(d.remarks || '', b, null) })); }
+          }}/> Liability letter received?</label>}
+          {kind === 'insurance' && liabilityMode[b.id] && <div className="sd-liability-fields">
+            <label>Total bill amount (₹)<input type="number" value={(b.amount_paise || 0) / 100} disabled readOnly/></label>
+            <label>Insurance approved amount (₹)<input type="number" min="0" step="0.01" max={(b.amount_paise || 0) / 100} disabled={busy} value={approvedAmount[b.id] ?? ''} onChange={e => {
+              const value = e.target.value;
+              setApprovedAmount(v => ({ ...v, [b.id]: value }));
+              const approved = rupees(value || '0');
+              setAmounts(v => ({ ...v, [b.id]: String(Math.max(0, (b.amount_paise || 0) - approved) / 100) }));
+              setDetails(d => ({ ...d, remarks: withLiabilityNote(d.remarks || '', b, value ? liabilityNote(b, approved) : null) }));
+            }}/></label>
+            <small>Difference amount: {money(Math.max(0, (b.amount_paise || 0) - rupees(approvedAmount[b.id] || '0')))}</small>
+          </div>}
         </div>)}</div>
         <label>Reason / remarks<textarea maxLength={1000} value={details.remarks || ''} disabled={busy} onChange={e => change('remarks', e.target.value)}/></label>
       </>
@@ -79,7 +107,7 @@ export function ApprovalPanel({ bill, snapshot, actor, busy, onSubmit, demo = fa
     </>}
     {isUploaderRole(actor.role) && s && ['draft', 'returned'].includes(state!) && related.every(b => b.uploads?.confirmed_at) && <button disabled={busy} className="sd-primary sd-no-print" onClick={() => void send('submit_request')}>Submit saved draft to TL</button>}
     {actor.role === 'team_leader' && state === 'pending' && <div className="sd-no-print">
-      <div className="sd-actions">{editingTerms ? <button disabled={busy} onClick={() => { setDetails({ ...s?.details }); setAmounts(savedAmounts); setEditingTerms(false); }}>Cancel edit</button> : <><button className="sd-primary" disabled={busy || rejecting} onClick={() => void send('approve_request')}>Approve</button><button disabled={busy} onClick={() => { setEditingTerms(true); setRejecting(false); }}>Edit</button></>}<button disabled={busy} onClick={() => setRejecting(v => !v)}>{rejecting ? 'Cancel rejection' : 'Reject'}</button></div>
+      <div className="sd-actions">{editingTerms ? <button disabled={busy} onClick={() => { setDetails({ ...s?.details }); setAmounts(savedAmounts); setLiabilityMode({}); setApprovedAmount({}); setEditingTerms(false); }}>Cancel edit</button> : <><button className="sd-primary" disabled={busy || rejecting} onClick={() => void send('approve_request')}>Approve</button><button disabled={busy} onClick={() => { setEditingTerms(true); setRejecting(false); }}>Edit</button></>}<button disabled={busy} onClick={() => setRejecting(v => !v)}>{rejecting ? 'Cancel rejection' : 'Reject'}</button></div>
       {rejecting && <div className="sd-rejection"><label>Rejection reason<textarea maxLength={1000} disabled={busy} value={reason} onChange={e => setReason(e.target.value)}/></label><small>This sends the request back to the advisor for correction.</small><button disabled={busy || !reason.trim()} onClick={() => void send('return_request')}>Reject and return</button></div>}
     </div>}
     {actor.role === 'cashier' && state === 'approved' && !s?.acknowledged_at && <button className="sd-primary sd-no-print" disabled={busy} onClick={() => void send('acknowledge_request')}>Accept TL-approved terms</button>}
