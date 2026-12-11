@@ -108,6 +108,25 @@ test("With no vehicle label at all, a blind scan never stitches a match across a
   assert.equal(result.bills[0].confidence.vehicleNo, "missing");
 });
 
+test("An invoice number with no separating dash (e.g. TAMC26077304) is still read as a standalone reference line", async () => {
+  const doc = await PDFDocument.create();
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const page = doc.addPage([500, 700]);
+  page.drawText("Smiles Sales Invoice No. Reg. No. KL44H9676", { font, size: 12, x: 20, y: 650 });
+  page.drawText("TAMC26077304", { font, size: 12, x: 20, y: 630 });
+  const result = await extractBills(await doc.save());
+  assert.equal(result.bills[0].invoiceReference, "TAMC26077304");
+});
+
+test("A grand total read with the value before the label (a reversed table-cell order) is still totalled", async () => {
+  const doc = await PDFDocument.create();
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const page = doc.addPage([500, 700]);
+  page.drawText("21,868.00   G.Total", { font, size: 12, x: 20, y: 650 });
+  const result = await extractBills(await doc.save());
+  assert.equal(result.bills[0].amountPaise, 2186800);
+});
+
 test("Accessories tax invoice template reads the detached customer name, repair order and Total Parts and Labour", async () => {
   const doc = await PDFDocument.create();
   const font = await doc.embedFont(StandardFonts.Helvetica);

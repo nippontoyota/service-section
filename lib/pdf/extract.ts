@@ -106,7 +106,9 @@ function invoiceReference(text: string) {
   const labelled = text.match(/(?:invoice|bill)\s*(?:no\.?|number)[ \t]*[:#.-]?[ \t]*([A-Z0-9][A-Z0-9/-]{2,29})/i)?.[1];
   if (labelled && /\d/.test(labelled)) return labelled;
   return text.match(/\b([A-Z]{2,4}\d{2}-\d{4,8})\((?:Cash|Credit|EW)\)/i)?.[1]
-    ?? [...text.matchAll(/^\s*([A-Z]{2,4}\d{2}-\d{4,8})\s*$/gim)].find(m => !/^(?:GSJ|BPJ|BPE)/i.test(m[1]))?.[1] ?? "";
+    // Some invoice numbers (e.g. "TAMC26077304") carry the same letters+year+sequence
+    // shape without the usual separating dash -- the dash here is optional, not required.
+    ?? [...text.matchAll(/^\s*([A-Z]{2,4}\d{2}-?\d{4,8})\s*$/gim)].find(m => !/^(?:GSJ|BPJ|BPE)/i.test(m[1]))?.[1] ?? "";
 }
 
 function cleanName(value: string) {

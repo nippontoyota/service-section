@@ -16,8 +16,17 @@ function isoDate(raw: string) {
 }
 export function financialFields(text: string) {
   const issues: string[] = [];
-  const amounts = [...text.matchAll(/\b(?:grand\s*total|g\.?\s*total|total\s+amount\s+after\s+tax|net\s+(?:amount\s+)?payable|invoice\s+total|total\s+parts\s+and\s+labour)\s*[:₹.]?\s*(?:INR|Rs\.?)?\s*([\d,]+(?:\.\d{1,2})?)(?![\d.])/gi)];
-  const values = [...new Set(amounts.map(m => paise(m[1])).filter(v => v !== null))];
+  const totalLabel = "(?:grand\\s*total|g\\.?\\s*total|total\\s+amount\\s+after\\s+tax|net\\s+(?:amount\\s+)?payable|invoice\\s+total|total\\s+parts\\s+and\\s+labour)";
+  // Some table layouts reconstruct the grand-total row with the amount's cell
+  // read before the label's cell (e.g. "21,868.00\tG.Total" instead of the
+  // usual "G.Total 21,868.00") -- so a same-line value directly ahead of the
+  // label is accepted too, not just one directly after it.
+  const amounts = [...text.matchAll(new RegExp(
+    `\\b${totalLabel}\\s*[:₹.]?\\s*(?:INR|Rs\\.?)?\\s*([\\d,]+(?:\\.\\d{1,2})?)(?![\\d.])` +
+    `|([\\d,]+(?:\\.\\d{1,2})?)[ \\t]+${totalLabel}\\b`,
+    "gi",
+  ))];
+  const values = [...new Set(amounts.map(m => paise(m[1] ?? m[2])).filter(v => v !== null))];
   const amountPaise = values.length === 1 ? values[0] : null;
   if (amountPaise === null) issues.push(values.length > 1 ? "Conflicting invoice totals. Upload a corrected PDF." : "Invoice total could not be read. Upload a digital PDF with a labelled grand total.");
   const dateMatches = [...text.matchAll(/invoice\s+date(?:\s+and\s+time)?\s*:?\s*(\d{1,2}[/-]\d{1,2}[/-]\d{4})/gi)].map(m => m[1]);
