@@ -7,10 +7,14 @@ type Submit = (body: { action: string; [key: string]: unknown }) => Promise<bool
 type Line = { amount: string; method: string; otherMethod: string; reference: string };
 const emptyLine: Line = { amount: '', method: '', otherMethod: '', reference: '' };
 export function SettlementPanel({ bill, snapshot, actor, busy, onSubmit, onOpenBill, compact = false }: { bill: DeskBill; snapshot: Snapshot; actor: Staff; busy: boolean; onSubmit: Submit; onOpenBill: (id: string) => void; compact?: boolean }) {
-  const [payer, setPayer] = useState<'customer' | 'insurer'>('customer');
+  // Who can record a payment here, and for which payer, is fixed by role: the cashier
+  // only ever collects what the customer hands over in person, while the insurer's
+  // share lands directly in the office bank account and is reconciled by the accounts
+  // head instead -- so there is no payer choice to make, just a role-driven one.
+  const payer = actor.role === 'accounts_head' ? 'insurer' as const : 'customer' as const;
   const [excluded, setExcluded] = useState<string[]>([]), [lines, setLines] = useState<Line[]>([{ ...emptyLine }]), [error, setError] = useState('');
   const request = useRef({ fingerprint: '', id: '' });
-  if (actor.role !== 'cashier' || !cashierAccessible(bill)) return null;
+  if (!['cashier', 'accounts_head'].includes(actor.role) || !cashierAccessible(bill)) return null;
   const related = sameCustomerBills(bill, snapshot.bills);
   const candidates = related.filter(b => b.uploads?.confirmed_at && cashierAccessible(b) && b.amount_paise !== null && b.invoice_date && b.invoice_reference?.trim() && !isSupportingNote(b) && !isPaid(b, snapshot.payments) && (payerBalance(b, snapshot.payments, payer) || 0) > 0);
   const selected = candidates.filter(b => !excluded.includes(b.id));
@@ -65,12 +69,11 @@ export function SettlementPanel({ bill, snapshot, actor, busy, onSubmit, onOpenB
     } catch (e) { setError((e as Error).message); }
   }
   const content = <section className="sd-settlement sd-no-print"><form onSubmit={e => { e.preventDefault(); void submit(); }}><h3>{payer === 'customer' ? 'Customer collection' : 'Insurer collection'}</h3>{!compact && <p>{bill.customer_name} · Select invoices to collect together.</p>}
-    {related.some(b => b.settlement?.kind === "insurance" && cashierAccessible(b)) && <label>Payer<select value={payer} disabled={busy} onChange={e => { setPayer(e.target.value as typeof payer); setLines([{ ...emptyLine }]); setExcluded([]); }}><option value="customer">Customer</option><option value="insurer">Insurer</option></select></label>}
     {(!compact || related.length > 1) && <><div className="sd-actions"><strong>{selected.length} bills selected · {money(total)}</strong><button type="button" disabled={busy || !candidates.length} onClick={() => { setExcluded(selected.length === candidates.length ? candidates.map(b => b.id) : []); setLines([{ ...emptyLine }]); }}>{selected.length === candidates.length ? 'Clear selection' : 'Select all outstanding bills'}</button></div>
     <section className="sd-allocations sd-collection-bills" aria-label="Customer bill selection">{related.map(b => <div className="sd-approval-invoice" key={b.id}><label><input aria-label={`Select bill ${b.invoice_reference}`} type="checkbox" disabled={busy || !candidates.includes(b)} checked={candidates.includes(b) && !excluded.includes(b.id)} onChange={e => { setExcluded(v => e.target.checked ? v.filter(id => id !== b.id) : [...v, b.id]); setLines([{ ...emptyLine }]); }}/>{b.invoice_reference}<small>{b.vehicle_no_display} · {b.invoice_date} · {candidates.includes(b) ? 'Outstanding' : !cashierAccessible(b) ? 'Awaiting TL approval' : 'Not eligible for collection'}</small></label><strong>{candidates.includes(b) ? money(amountFor(b)) : billAmount(b)}</strong><button type="button" onClick={() => onOpenBill(b.id)}>Open bill</button></div>)}</section></>}
     <div className="sd-settlement-lines">{lines.map((line, index) => { const referenceLabel = paymentReferenceLabel(line.method); return <div className="sd-settlement-fields sd-settlement-line" key={index}>
       <label>{lines.length > 1 ? `Payment ${index + 1} amount (₹)` : 'Amount received now (₹)'}<input type="number" min="0.01" max={total / 100} step="0.01" value={line.amount === '' && lines.length === 1 ? String(total / 100) : line.amount} disabled={busy} onChange={e => updateLine(index, { amount: e.target.value })}/></label>
-      <label>Mode of payment<select required disabled={busy} value={line.method} onChange={e => updateLine(index, { method: e.target.value, reference: '' })}><option value="">Select payment method</option>{paymentMethods.map(m => <option key={m}>{m}</option>)}</select></label>
+      <label>Mode of payment<select required disabled={busy} value={line.method} onChange={e => updateLine(index, { method: e.target.value, reference: '' })}><option value="">Select payment method</option>{(payer === 'insurer' ? paymentMethods.filter(m => m !== 'Cash') : paymentMethods).map(m => <option key={m}>{m}</option>)}</select></label>
       {line.method === 'Other' && <label>Specify other payment method<input required maxLength={100} value={line.otherMethod} disabled={busy} onChange={e => updateLine(index, { otherMethod: e.target.value })}/></label>}
       {referenceLabel && <label>{referenceLabel} (required)<input required maxLength={100} disabled={busy} value={line.reference} onChange={e => updateLine(index, { reference: e.target.value })}/></label>}
       {lines.length > 1 && <button type="button" disabled={busy} onClick={() => setLines(v => v.filter((_, i) => i !== index))}>Remove this payment</button>}
