@@ -107,7 +107,7 @@ test("combined demo collection is atomic and validates amounts, references and a
 });
 
 test("gate-pass print document escapes user text and includes all photographed fields and QR", () => {
- const html = gatePassDocument({ id: "test", status: "Valid", number: 123, customerName: '<script>alert("x")</script>', vehicle: "KL01AB1234", issuedBy: "Cashier", issuedAt: "2026-11-19T18:30:00Z", expiresAt: "2026-11-20T18:30:00Z", documents: [{ billId: "1", invoiceNumber: "INV-1", invoiceDate: "2026-11-19", jobNumber: "RO-1", jobDate: "2026-11-18" }] }, "data:image/png;base64,AAA", "test-nonce");
+ const html = gatePassDocument({ id: "test", status: "Valid", number: 123, customerName: '<script>alert("x")</script>', vehicle: "KL01AB1234", issuedBy: "Cashier", issuedAt: "2026-11-19T18:30:00Z", expiresAt: "2026-11-20T18:30:00Z", documents: [{ billId: "1", invoiceNumber: "INV-1", invoiceDate: "2026-11-19", jobNumber: "RO-1", jobDate: "2026-11-18", amount: null }] }, "data:image/png;base64,AAA", "test-nonce");
  assert.ok(html.includes("GP-000123")); assert.ok(html.includes("20/11/2026"));
  assert.ok(html.includes("R.O./W.O. No.")); assert.ok(html.includes("Tax Inv. No."));
  assert.ok(html.includes("RO-1")); assert.ok(html.includes("INV-1")); assert.ok(html.includes("Gate pass QR code"));
