@@ -32,7 +32,7 @@ try{
  const issue=(client=a)=>client.query("select app_issue_gate_pass($1,$2,'+919876543210',$3,$4) result",[cashier,first,randomUUID(),randomUUID().replaceAll('-','').repeat(2)]).then(r=>r.rows[0].result);
  const hash=async pass=>(await a.query('select code_hash from gate_passes where id=$1',[pass.id])).rows[0].code_hash;
  const confirm=(client,code)=>client.query('select app_check_gate_pass($1,$2,true) result',[guard,code]).then(r=>r.rows[0].result);
- let [one,two]=await Promise.all([issue(a),issue(b)]);assert.equal(one.id,two.id);assert.equal(one.expiresAt,two.expiresAt);
+ let [one,two]=await Promise.all([issue(a),issue(b)]);assert.equal(one.id,two.id);
  let code=await hash(one);const results=await Promise.all([confirm(a,code),confirm(b,code)]);assert.equal(results.filter(r=>r.confirmed).length,1);
  // Use a fresh visit for the write/confirmation races.
  const next=randomUUID();await addBill(next,upload);await pay(next);

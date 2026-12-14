@@ -3,7 +3,7 @@ export type GatePassDocument = { billId: string; invoiceNumber: string | null; i
 export type GatePass = {
  number?: number; issuedAt?: string; issuedBy?: string; documents?: GatePassDocument[];
  status: "Valid" | "Expired" | "Already used" | "Revoked" | "Payment not cleared" | "Invalid";
- id?: string; customerName?: string; vehicle?: string; vin?: string; customerReference?: string; issuer?: string; expiresAt?: string; exitAt?: string; confirmed?: boolean;
+ id?: string; customerName?: string; vehicle?: string; vin?: string; customerReference?: string; issuer?: string; exitAt?: string; confirmed?: boolean;
 };
 function rupees(paise: number) {
  return (paise / 100).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -30,6 +30,6 @@ export function gateMessage(pass: GatePass) {
   `Hello ${pass.customerName}, your Nippon Bill gate pass for vehicle ${pass.vehicle} is ready.`,
   identifiers,
   ...jobLines,
-  `Show the QR code to security before leaving. This pass allows one exit and expires at ${new Date(pass.expiresAt!).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" })} IST. Security will verify your vehicle and confirm exit.`,
+  `Show the QR code to security before leaving. This pass allows one exit and stays valid until used. Security will verify your vehicle and confirm exit.`,
  ].filter(Boolean).join("\n\n");
 }
