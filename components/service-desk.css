@@ -579,4 +579,7 @@
 .sd-tl-legend li{display:flex;align-items:center;gap:8px}
 .sd-tl-legend i{width:10px;height:10px;border-radius:3px;flex-shrink:0}
 .sd-tl-legend b{margin-left:auto;font-variant-numeric:tabular-nums}
+.sd-advisor-list{max-height:400px;overflow-y:auto}
+.sd-advisor-list .sd-trend:first-child{padding-top:0}
+.sd-advisor-list .sd-trend:last-child{padding-bottom:0}
 @media(max-width:760px){.sd-tl-insights-grid{grid-template-columns:1fr}}

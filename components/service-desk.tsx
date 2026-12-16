@@ -809,7 +809,7 @@ export function ServiceDesk({ demo, ready, initial, initialError = "" }: { demo:
           const totalCount = rows.length;
           const byAdvisor = new Map<string, number>();
           for (const b of rows) { const key = b.uploaded_by || "unassigned"; byAdvisor.set(key, (byAdvisor.get(key) ?? 0) + 1); }
-          const leaderboard = [...byAdvisor.entries()].map(([id, count]) => ({ id, name: person(id), count })).sort((a, b) => b.count - a.count).slice(0, 5);
+          const leaderboard = [...byAdvisor.entries()].map(([id, count]) => ({ id, name: person(id), count })).sort((a, b) => b.count - a.count);
           const topCount = leaderboard[0]?.count || 1;
           const slices = [
             { label: "Today", count: todayCount, color: "var(--sd-accent)" },
@@ -834,11 +834,11 @@ export function ServiceDesk({ demo, ready, initial, initialError = "" }: { demo:
                 </div>
               </div>
               {dashboardScope === "branch" && <div className="sd-tl-card">
-                <h3>Top advisors</h3>
-                {leaderboard.length ? leaderboard.map(a => <div className="sd-trend" key={a.id}>
+                <h3>Advisors</h3>
+                {leaderboard.length ? <div className="sd-advisor-list">{leaderboard.map(a => <div className="sd-trend" key={a.id}>
                   {profile.role === "team_leader" && a.id !== "unassigned" ? <button className="sd-trend-link" onClick={() => setAdvisor(a.id)}>{a.name}</button> : <span>{a.name}</span>}
                   <div className="sd-bar"><i style={{ width: (a.count / topCount * 100) + "%" }}/></div><strong>{a.count} bill{a.count === 1 ? "" : "s"}</strong>
-                </div>) : <p className="sd-muted">No bills yet.</p>}
+                </div>)}</div> : <p className="sd-muted">No bills yet.</p>}
               </div>}
             </div>
           </section>;
