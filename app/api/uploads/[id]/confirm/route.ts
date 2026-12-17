@@ -30,6 +30,9 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       if (error.code === "23505" && error.message.includes("uploads_confirmed_hash_unique")) {
         return NextResponse.json({ error: "This PDF has already been submitted. Use the existing bill." }, { status: 409 });
       }
+      if (error.code === "23505") {
+        return NextResponse.json({ error: error.message }, { status: 409 });
+      }
       if (["P0002", "55000", "42501", "P0001", "22023"].includes(error.code)) {
         const status = ["22023", "P0001"].includes(error.code) ? 400 : error.code === "P0002" ? 404 : error.code === "55000" ? 409 : 403;
         return NextResponse.json({ error: error.message }, { status });
