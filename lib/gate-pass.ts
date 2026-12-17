@@ -27,9 +27,10 @@ export function gateMessage(pass: GatePass) {
  const identifiers = [pass.vin ? "VIN: " + pass.vin : "", pass.customerReference ? "Customer ID: " + pass.customerReference : ""].filter(Boolean).join(" · ");
  const jobLines = (pass.documents || []).map(d => `R.O./W.O. No.: ${d.jobNumber || "Not provided"} · Date: ${d.jobDate ? new Date(d.jobDate).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium" }) : "Not provided"} · Amount: ${d.amount !== null ? "₹" + rupees(d.amount) : "Not provided"}`);
  return [
-  `Hello ${pass.customerName}, your Nippon Bill gate pass for vehicle ${pass.vehicle} is ready.`,
+  pass.vehicle ? `Hello ${pass.customerName}, your Nippon Bill gate pass for vehicle ${pass.vehicle} is ready.` : `Hello ${pass.customerName}, your Nippon Bill gate pass is ready.`,
   identifiers,
   ...jobLines,
-  `Show the QR code to security before leaving. This pass allows one exit and stays valid until used. Security will verify your vehicle and confirm exit.`,
+  pass.vehicle ? `Show the QR code to security before leaving. This pass allows one exit and stays valid until used. Security will verify your vehicle and confirm exit.`
+   : `Show the QR code to security before leaving. This pass allows one exit and stays valid until used. Security will confirm your exit.`,
  ].filter(Boolean).join("\n\n");
 }

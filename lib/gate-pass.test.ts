@@ -32,6 +32,14 @@ test("unguessable reproducible pass codes store only a hash and reject altered l
  assert.throws(() => newGatePass(), /not configured/);
 });
 
+test("counter-sale gate pass without a vehicle registration reads naturally", () => {
+ const message = gateMessage({ status: "Valid", customerName: "Car Care Autos", vehicle: "" });
+ assert.ok(!message.includes("for vehicle"));
+ assert.ok(message.includes("your Nippon Bill gate pass is ready"));
+ assert.ok(message.includes("Security will confirm your exit"));
+ assert.ok(!message.includes("verify your vehicle"));
+});
+
 test("compact gate pass keeps linked documents, escapes customer text and places QR first", async () => {
  const { gatePassDocument } = await import('./gate-pass-document');
  const html = gatePassDocument({status:'Valid',id:'test-pass',number:7,vehicle:'KL01AB1234',customerName:'<script>bad</script>',issuedBy:'Test Cashier',documents:Array.from({length:4},(_,i)=>({billId:String(i),invoiceNumber:`INV-${i}`,invoiceDate:'2026-11-28',jobNumber:`RO-${i}`,jobDate:'2026-11-28',amount:null}))},'data:image/png;base64,test','test-nonce');
@@ -41,4 +49,12 @@ test("compact gate pass keeps linked documents, escapes customer text and places
  assert.ok(html.includes('Security must verify online'));
  const failed = gatePassDocument({status:'Invalid'},'', 'test-nonce', 'Verification unavailable');
  assert.ok(!failed.includes('<img') && failed.includes('Verification unavailable'));
+});
+
+test("counter-sale gate pass document falls back to the customer name with no vehicle heading", async () => {
+ const { gatePassDocument } = await import('./gate-pass-document');
+ const html = gatePassDocument({status:'Valid',id:'test-pass',number:8,vehicle:'',customerName:'Car Care Autos',issuedBy:'Test Cashier'},'data:image/png;base64,test','test-nonce');
+ assert.ok(html.includes('<h3>Car Care Autos</h3>'));
+ assert.ok(html.includes('Counter sale -- no vehicle recorded'));
+ assert.ok(html.includes('Security must confirm exit online.'));
 });

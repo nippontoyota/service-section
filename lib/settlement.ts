@@ -45,7 +45,7 @@ export function settlementStatus(bill: DeskBill, payments: Payment[]) {
 }
 export function sameVehicleBills(selected: DeskBill, bills: DeskBill[]) {
   const vehicle = vehicleKey(selected.vehicle_no_display);
-  return bills.filter(b => b.uploads?.confirmed_at && (b.id === selected.id || (vehicle && vehicleKey(b.vehicle_no_display) === vehicle && (b.customer_id || customerKey(b)) === (selected.customer_id || customerKey(selected)))))
+  return bills.filter(b => b.uploads?.confirmed_at && (b.id === selected.id || (vehicleKey(b.vehicle_no_display) === vehicle && (b.customer_id || customerKey(b)) === (selected.customer_id || customerKey(selected)))))
     .sort((a, b) => (a.invoice_date || "9999").localeCompare(b.invoice_date || "9999") || a.id.localeCompare(b.id));
 }
 export function sameCustomerBills(selected: DeskBill, bills: DeskBill[]) {

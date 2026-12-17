@@ -20,7 +20,7 @@ test("today uses submission date, search spans all dates and repeated tokens sta
  data.bills[2].vehicle_no_display = data.bills[0].vehicle_no_display.replaceAll(" ", "");
  assert.equal(sameVehicleBills(data.bills[0], data.bills).length, 2);
  data.bills[0].vehicle_no_display = data.bills[2].vehicle_no_display = "";
- assert.equal(sameVehicleBills(data.bills[0], data.bills).length, 1);
+ assert.equal(sameVehicleBills(data.bills[0], data.bills).length, 2, "same customer's other no-vehicle (counter-sale) bills still group together");
 });
 
 test("daily report shows both pending and paid bills submitted on the chosen day, scoped to that day", () => {
