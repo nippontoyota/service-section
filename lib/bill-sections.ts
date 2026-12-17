@@ -1,4 +1,4 @@
-import { groupCustomers, indiaDate, isPaid, isSupportingNote, type DeskBill, type Payment } from "./desk";
+import { groupCustomers, indiaDate, isCancelled, isPaid, isSupportingNote, type DeskBill, type Payment } from "./desk";
 import { submittedDay } from "./settlement";
 
 export type BillSection = "today" | "pastPending" | "pastCompleted";
@@ -14,7 +14,7 @@ export function sectionBills(bills: DeskBill[], payments: Payment[]) {
   for (const bill of bills) {
     const day = submittedDay(bill);
     if (day === "" || day === today) { current.push(bill); continue; }
-    (isPaid(bill, payments) || isSupportingNote(bill) ? pastCompleted : pastPending).push(bill);
+    (isPaid(bill, payments) || isSupportingNote(bill) || isCancelled(bill) ? pastCompleted : pastPending).push(bill);
   }
   // Newest submission day first, so the most recent outstanding work surfaces at the top.
   pastPending.sort((a, b) => submittedDay(b).localeCompare(submittedDay(a)) || a.id.localeCompare(b.id));

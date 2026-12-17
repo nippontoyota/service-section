@@ -36,6 +36,18 @@ export function upgradeDemo(snapshot: Snapshot): Snapshot {
   next.schema_version = 2;
   return next;
 }
+export function demoCancelBill(snapshot: Snapshot, user: Staff, target: string, reason: string): Snapshot {
+  const next = structuredClone(snapshot);
+  if (!user.active || user.role !== "team_leader") throw new Error("Team Leader role required");
+  if (!reason.trim()) throw new Error("Say why this bill is being cancelled");
+  const bill = next.bills.find(b => b.id === target);
+  if (!bill || bill.cancelled_at || bill.approval_status !== "pending" || bill.settlement || !bill.uploads?.confirmed_at
+    || next.payments.some(p => p.bill_id === target)) throw new Error("Only a submitted, not-yet-approved bill with no payments or approval request can be cancelled");
+  const now = new Date().toISOString();
+  bill.cancelled_at = now; bill.cancelled_by = user.id; bill.cancellation_reason = reason.trim();
+  next.audit.unshift({ id: crypto.randomUUID(), bill_id: target, actor_id: user.id, action: "bill_cancelled", created_at: now, detail: { reason: bill.cancellation_reason } });
+  return next;
+}
 export function demoAction(snapshot: Snapshot, user: Staff, action: string, target: string, reason = "", method?: string, otherMethod?: string, reference?: unknown): Snapshot {
   const next = structuredClone(snapshot);
   if (!user.active) throw new Error("Account disabled");

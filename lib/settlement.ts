@@ -1,5 +1,5 @@
 import { arrangementApproved, approvalState, cashierAccessible, type ApprovalEntry, type ApprovalState, type Followup } from "./approval";
-import { balance, collected, customerKey, indiaDate, isPaid, isSupportingNote, paymentMethod, transactionId, type DeskBill, type Payment, type Snapshot, type Staff } from "./desk";
+import { balance, collected, customerKey, indiaDate, isCancelled, isPaid, isSupportingNote, paymentMethod, transactionId, type DeskBill, type Payment, type Snapshot, type Staff } from "./desk";
 
 export type SettlementDetails = {
   insurer?: string; contactPerson?: string; contactNumber?: string; responsibleStaff?: string; responsibleStaffId?: string;
@@ -62,7 +62,7 @@ export function cashierRows(snapshot: Snapshot, tab: string, day: string, query:
     // still needs to see the bill in their ledger to reach that acknowledgment
     // button in the first place, or it can never be accepted.
     const awaitingAcknowledgment = s?.state === "approved" && !s.revoked && !s.acknowledged_at;
-    if (!b.uploads?.confirmed_at || (!cashierAccessible(b) && !awaitingAcknowledgment)) return false;
+    if (!b.uploads?.confirmed_at || isCancelled(b) || (!cashierAccessible(b) && !awaitingAcknowledgment)) return false;
     const paid = isPaid(b, snapshot.payments) || isSupportingNote(b);
     // "daily" is the end-of-day report: every bill submitted on the chosen date,
     // pending or paid, so the cashier can hand a complete day's record to a manager.

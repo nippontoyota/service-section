@@ -42,6 +42,20 @@ test("past bills split into pending and completed by payment/approval state", ()
   assert.ok(flatten(sections.pastPending).some(x => x.id === b.id));
 });
 
+test("a cancelled bill leaves the past-pending bucket even though it was never paid", () => {
+  const data = fixtureSnapshot();
+  const [a, b] = data.bills;
+  const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+  a.uploads = { original_filename: "a.pdf", confirmed_at: yesterday };
+  a.amount_paise = 50000; a.approval_status = "pending"; a.cancelled_at = yesterday; a.cancelled_by = "demo-tl"; a.cancellation_reason = "Wrong invoice, resubmitting";
+  b.uploads = { original_filename: "b.pdf", confirmed_at: yesterday };
+  b.amount_paise = 75000; b.approval_status = "pending";
+  const sections = sectionBills([a, b], []);
+  assert.ok(flatten(sections.pastCompleted).some(x => x.id === a.id), "cancelled bill moves to the completed bucket");
+  assert.ok(!flatten(sections.pastPending).some(x => x.id === a.id));
+  assert.ok(flatten(sections.pastPending).some(x => x.id === b.id), "an uncancelled pending bill stays pending");
+});
+
 test("past-pending bills sort with the most recently submitted day first", () => {
   const data = fixtureSnapshot();
   const [, a, , b, c] = data.bills; // Rahul Menon, Suresh Kumar, Priya Das — distinct customers

@@ -17,6 +17,7 @@ export type DeskBill = {
   settlement?: import("./settlement").Settlement | null;
   group?: import("./bill-group").BillGroup | null;
   gate_completed?: boolean;
+  cancelled_at?: string | null; cancelled_by?: string | null; cancellation_reason?: string | null;
   customer_share_paise?: number | null;
   credit_limit_paise?: number | null;
   customer_phone?: string | null;
@@ -71,6 +72,7 @@ export const indiaDate = (value = new Date().toISOString()) => new Intl.DateTime
 export const collected = (bill: DeskBill, payments: Payment[]) => payments.filter(p => p.bill_id === bill.id && !p.is_archived).reduce((sum, p) => sum + p.amount_paise, 0);
 export const balance = (bill: DeskBill, payments: Payment[]) => bill.amount_paise === null ? null : bill.amount_paise - collected(bill, payments);
 export const isPaid = (bill: DeskBill, payments: Payment[]) => bill.approval_status === "approved" && bill.amount_paise !== null && collected(bill, payments) === bill.amount_paise;
+export const isCancelled = (bill: DeskBill) => Boolean(bill.cancelled_at);
 export function customerKey(bill: Pick<DeskBill,"id"|"customer_reference"|"customer_name"|"vin"|"vehicle_no_display">) {
   const normalize = (value: string) => value.toUpperCase().replace(/[^A-Z0-9]/g, "");
   const ref = normalize(bill.customer_reference ?? "");
