@@ -21,7 +21,11 @@ export function ApprovalPanel({ bill, snapshot, actor, busy, onSubmit, demo = fa
     ...s?.details,
   });
   const related = snapshot.bills.filter(b => s && !s.revoked ? b.settlement?.id === s.id : b.uploaded_by === actor.id && b.amount_paise !== null && !b.gate_completed && (!b.settlement || b.settlement.revoked) && (!collected(b, snapshot.payments) || b.settlement?.revoked) && customerKey(b) === customerKey(bill) && (b.id === bill.id || (vehicleKey(bill.vehicle_no_display) && vehicleKey(b.vehicle_no_display) === vehicleKey(bill.vehicle_no_display))));
-  const [selected, setSelected] = useState<string[]>(s && !s.revoked ? related.map(b => b.id) : [bill.id]);
+  // Default to every related bill for the same customer/vehicle, not just the one clicked --
+  // advisors forgetting to repeat the credit/insurance choice across sibling bills caused a
+  // real production mistake; the checkbox list below is the override for a bill that really
+  // should be handled separately (e.g. paid in cash).
+  const [selected, setSelected] = useState<string[]>(related.map(b => b.id));
   const savedAmounts = Object.fromEntries((s?.proposal || []).map(e => [e.billId, String((s?.kind === 'insurance' ? (related.find(b => b.id === e.billId)?.amount_paise || 0) - (e.insurerPaise || 0) : e.creditPaise || 0) / 100)]));
   const [amounts, setAmounts] = useState<Record<string, string>>(savedAmounts);
   const [editingTerms, setEditingTerms] = useState(false), [rejecting, setRejecting] = useState(false);
