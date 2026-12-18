@@ -42,7 +42,7 @@ export async function POST(request: Request) {
       if (error?.code === "PGRST202") throw new Error("Transaction IDs require the latest database migration. Ask your administrator to apply it.");
       if (error) throw new Error(error.code === "23505" ? "This invoice has already been approved. Open the existing bill." : error.message);
     } else if (body.action === "cancel_bill") {
-      if (profile.role !== "team_leader") throw new Error("Team Leader role required");
+      if (profile.role !== "team_leader" || profile.can_approve === false) throw new Error("An approval-authorized Team Leader is required");
       if (typeof body.reason !== "string" || !body.reason.trim()) throw new Error("Say why this bill is being cancelled");
       const { error } = await service.rpc("app_cancel_bill", { staff: user.id, target: body.target, reason: body.reason });
       if (error?.code === "PGRST202") throw new Error("Cancelling a bill requires the latest database migration. Ask your administrator to apply it.");

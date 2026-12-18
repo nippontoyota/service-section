@@ -1,5 +1,5 @@
 import { arrangementApproved } from "./approval";
-import { collected, customerKey, paymentMethod, transactionId, type Snapshot, type Staff } from "./desk";
+import { canApprove, collected, customerKey, paymentMethod, transactionId, type Snapshot, type Staff } from "./desk";
 export const DEMO_KEY = "service-desk-finance-demo-v1";
 export const demoAccounts = [
   { id: "demo-tl", staff_id: "tl01", full_name: "Meera Menon", role: "team_leader", password: "LeaderDemo!2026" },
@@ -38,7 +38,7 @@ export function upgradeDemo(snapshot: Snapshot): Snapshot {
 }
 export function demoCancelBill(snapshot: Snapshot, user: Staff, target: string, reason: string): Snapshot {
   const next = structuredClone(snapshot);
-  if (!user.active || user.role !== "team_leader") throw new Error("Team Leader role required");
+  if (!user.active || user.role !== "team_leader" || !canApprove(user)) throw new Error("An approval-authorized Team Leader is required");
   if (!reason.trim()) throw new Error("Say why this bill is being cancelled");
   const bill = next.bills.find(b => b.id === target);
   if (!bill || bill.cancelled_at || bill.approval_status !== "pending" || bill.settlement || !bill.uploads?.confirmed_at

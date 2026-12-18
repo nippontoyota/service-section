@@ -1,6 +1,9 @@
 export type Role = "cashier" | "service_advisor" | "super_admin" | "security" | "team_leader" | "accessories" | "counter_sale" | "accounts_head" | "service_advisor_bp" | "bp_team_leader";
 export type Branch = { id: string; code: string; name: string };
-export type Staff = { id: string; staff_id: string; full_name: string; role: Role; active: boolean; must_change_password: boolean; branch_id: string | null };
+// Every Team Leader approves by default -- can_approve only turns false for a branch that
+// deliberately runs multiple Team Leaders with just one of them holding approval power.
+export type Staff = { id: string; staff_id: string; full_name: string; role: Role; active: boolean; must_change_password: boolean; branch_id: string | null; can_approve?: boolean };
+export const canApprove = (staff: Staff) => staff.can_approve !== false;
 // Roles that upload bills, own drafts, and can raise their own credit/insurance requests.
 export const uploaderRoles: Role[] = ["service_advisor", "accessories", "counter_sale", "service_advisor_bp"];
 export const isUploaderRole = (role?: Role | string | null) => uploaderRoles.includes(role as Role);
