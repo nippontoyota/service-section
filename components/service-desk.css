@@ -47,6 +47,9 @@
 .sd-login-card form label{font-size:14px;gap:10px}
 .sd-login-card form input{min-height:50px;font-size:16px;padding:13px 15px}
 .sd-login-card form button{width:100%;min-height:50px;font-size:15px;justify-content:center;position:relative}
+/* Hidden at first so a normal page load never flashes it. */
+.sd-login-card .sd-not-started{margin:0 0 -22px;padding:0 12px;max-height:0;overflow:hidden;visibility:hidden;animation:sd-not-started .01s 6s forwards}
+@keyframes sd-not-started{to{visibility:visible;margin-bottom:0;padding:12px;max-height:240px}}
 .sd-login-card form button>svg{position:absolute;right:17px}
 .sd-demo-accounts{border:1px solid var(--sd-line);border-radius:12px;padding:17px;margin:25px 0;background:var(--sd-subtle);font-size:12px}
 .sd-demo-accounts>div{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:14px 0}
