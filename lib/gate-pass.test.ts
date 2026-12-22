@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import QRCode from "qrcode";
-import { gateCodeFromLink, gateMessage, gateCodePattern } from "./gate-pass";
+import type { Payment } from "./desk";
+import { gateCodeFromLink, gateMessage, gateCodePattern, type GateBill } from "./gate-pass";
 import { newGatePass, codeForGatePass } from "./gate-pass-server";
 test("unguessable reproducible pass codes store only a hash and reject altered links", async () => {
  process.env.GATE_PASS_SIGNING_SECRET = "test-only-secret-".repeat(3);
@@ -57,4 +58,29 @@ test("counter-sale gate pass document falls back to the customer name with no ve
  assert.ok(html.includes('<h3>Car Care Autos</h3>'));
  assert.ok(html.includes('Counter sale -- no vehicle recorded'));
  assert.ok(html.includes('Security must confirm exit online.'));
+});
+
+test("the message states how each bill was paid", () => {
+ const doc = (billId: string, amount: number | null) => ({ billId, invoiceNumber: "INV-" + billId, invoiceDate: "2026-12-22", jobNumber: "RO-" + billId, jobDate: "2026-12-22", amount });
+ const paid = (bill_id: string, amount_paise: number, payer: "customer" | "insurer" = "customer", extra = {}) => ({ id: bill_id + payer + amount_paise, bill_id, amount_paise, payer, method: "Cash", occurred_at: "", recorded_at: "", recorded_by: "c", source: "cashier", reversal_of: null, reason: null, ...extra }) as Payment;
+ const arrangement = (kind: "credit" | "insurance", details = {}) => ({ id: "s", number: 1, kind, state: "approved", details, revoked: false, created_at: "", recorded_by: "a" }) as GateBill["settlement"];
+ const say = (bills: GateBill[], payments: Payment[] = []) => gateMessage({ status: "Valid", customerName: "Asha", vehicle: "KL1", documents: bills.map(b => doc(b.id, b.amount_paise)) }, bills, payments);
+ const cash: GateBill = { id: "1", amount_paise: 2186800 }, credit: GateBill = { id: "2", amount_paise: 2186800, settlement: arrangement("credit", { dueDate: "2027-01-10" }) };
+
+ const full = say([cash], [paid("1", 2186800)]);
+ assert.ok(full.includes("R.O./W.O. No.: RO-1 · Date: 22 Dec 2026 · Amount: ₹21,868.00\nPayment: Paid in full")); assert.ok(!full.includes("due"));
+ assert.ok(say([credit]).includes("Payment: On credit · Balance due: ₹21,868.00 by 10 Jan 2027")); assert.ok(!say([credit]).includes("Total balance"));
+ assert.ok(say([credit], [paid("2", 186800)]).includes("Payment: On credit · Paid: ₹1,868.00 · Balance due: ₹20,000.00 by 10 Jan 2027"));
+ assert.ok(say([credit], [paid("2", 2186800)]).includes("Payment: Paid in full"), "a credit bill paid off since is simply paid");
+ assert.ok(say([credit], [paid("2", 2186800), paid("2", -2186800)]).includes("Balance due: ₹21,868.00"), "a reversed payment is owed again");
+ assert.ok(say([credit], [paid("2", 2186800, "customer", { is_archived: true })]).includes("Balance due: ₹21,868.00"), "archived history does not count");
+ assert.ok(say([credit, { ...credit, id: "3", amount_paise: 100000 }]).includes("Total balance due: ₹22,868.00"));
+
+ const claim: GateBill = { id: "4", amount_paise: 5000000, customer_share_paise: 200000, settlement: arrangement("insurance", { insurer: "Acme General" }) };
+ assert.ok(say([claim], [paid("4", 200000)]).includes("Payment: Insurance claim (Acme General) · Your share paid: ₹2,000.00 · Insurer to pay: ₹48,000.00"));
+ assert.ok(!say([claim], [paid("4", 200000)]).includes("balance due"), "the insurer's part is not the customer's debt");
+ assert.ok(say([{ ...claim, customer_share_paise: 0 }]).includes("Payment: Insurance claim (Acme General) · Insurer to pay: ₹50,000.00"));
+ assert.ok(say([claim], [paid("4", 200000), paid("4", 4800000, "insurer")]).includes("Payment: Paid in full"));
+ assert.ok(say([{ id: "6", amount_paise: 0 }]).includes("Amount: ₹0.00\nNo payment needed"));
+ const note = say([{ id: "5", amount_paise: null }]); assert.ok(note.includes("No payment needed")); assert.ok(!note.includes("Not provided"));
 });

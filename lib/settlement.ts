@@ -17,10 +17,10 @@ export type SettlementRequest = {
 };
 export const vehicleKey = (value: string) => value.toUpperCase().replace(/[^A-Z0-9]/g, "");
 export const submittedDay = (bill: DeskBill) => bill.uploads?.confirmed_at ? indiaDate(bill.uploads.confirmed_at) : "";
-export function payerCollected(bill: DeskBill, payments: Payment[], payer: "customer" | "insurer") {
+export function payerCollected(bill: Pick<DeskBill, "id">, payments: Payment[], payer: "customer" | "insurer") {
   return payments.filter(p => p.bill_id === bill.id && !p.is_archived && (p.payer || "customer") === payer).reduce((sum, p) => sum + p.amount_paise, 0);
 }
-export function payerBalance(bill: DeskBill, payments: Payment[], payer: "customer" | "insurer" = "customer") {
+export function payerBalance(bill: Pick<DeskBill, "id" | "amount_paise" | "customer_share_paise" | "settlement">, payments: Payment[], payer: "customer" | "insurer" = "customer") {
   if (bill.amount_paise === null) return null;
   const insurance = bill.settlement?.kind === "insurance";
   const share = insurance ? bill.customer_share_paise ?? bill.amount_paise : bill.amount_paise;

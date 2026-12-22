@@ -1,3 +1,6 @@
+import type { DeskBill, Payment } from "./desk";
+import { payerBalance, payerCollected } from "./settlement";
+
 export const gateCodePattern = /^[A-Za-z0-9_-]{43}$/;
 export type GatePassDocument = { billId: string; invoiceNumber: string | null; invoiceDate: string | null; jobNumber: string | null; jobDate: string | null; amount: number | null };
 export type GatePass = {
@@ -23,13 +26,38 @@ export function gateCodeFromLink(value: string, origin: string) {
   return code;
  } catch { return null; }
 }
-export function gateMessage(pass: GatePass) {
+const longDate = (value: string) => new Date(value).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium" });
+export type GateBill = Pick<DeskBill, "id" | "amount_paise" | "customer_share_paise" | "settlement">;
+// What the customer has paid and still owes on one bill, in the words sent to them.
+function paymentText(bill: GateBill, payments: Payment[]): { text: string; due: number } {
+ // A pass is only issued for an amountless bill when it is a warranty or AMC note.
+ if (!bill.amount_paise) return { text: "No payment needed", due: 0 };
+ const due = payerBalance(bill, payments)!, insurerDue = payerBalance(bill, payments, "insurer")!;
+ if (due + insurerDue === 0) return { text: "Payment: Paid in full", due: 0 };
+ const paid = payerCollected(bill, payments, "customer");
+ if (bill.settlement?.kind === "insurance") {
+  const insurer = bill.settlement.details.insurer?.trim();
+  return { due, text: ["Payment: Insurance claim" + (insurer ? ` (${insurer})` : ""), paid > 0 ? `Your share paid: ₹${rupees(paid)}` : "",
+   due > 0 ? `Your balance due: ₹${rupees(due)}` : "", insurerDue > 0 ? `Insurer to pay: ₹${rupees(insurerDue)}` : ""].filter(Boolean).join(" · ") };
+ }
+ const by = bill.settlement?.details.dueDate;
+ return { due, text: [bill.settlement?.kind === "credit" ? "Payment: On credit" : "Payment: Part paid", paid > 0 ? `Paid: ₹${rupees(paid)}` : "",
+  `Balance due: ₹${rupees(due)}${by ? " by " + longDate(by) : ""}`].filter(Boolean).join(" · ") };
+}
+export function gateMessage(pass: GatePass, bills: GateBill[] = [], payments: Payment[] = []) {
  const identifiers = [pass.vin ? "VIN: " + pass.vin : "", pass.customerReference ? "Customer ID: " + pass.customerReference : ""].filter(Boolean).join(" · ");
- const jobLines = (pass.documents || []).map(d => `R.O./W.O. No.: ${d.jobNumber || "Not provided"} · Date: ${d.jobDate ? new Date(d.jobDate).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium" }) : "Not provided"} · Amount: ${d.amount !== null ? "₹" + rupees(d.amount) : "Not provided"}`);
+ let owing = 0, totalDue = 0;
+ const jobLines = (pass.documents || []).map(d => {
+  const bill = bills.find(b => b.id === d.billId), payment = bill && paymentText(bill, payments);
+  if (payment && payment.due > 0) { owing++; totalDue += payment.due; }
+  const amount = d.amount !== null ? "Amount: ₹" + rupees(d.amount) : payment ? "" : "Amount: Not provided";
+  return [[`R.O./W.O. No.: ${d.jobNumber || "Not provided"}`, `Date: ${d.jobDate ? longDate(d.jobDate) : "Not provided"}`, amount].filter(Boolean).join(" · "), payment?.text].filter(Boolean).join("\n");
+ });
  return [
   pass.vehicle ? `Hello ${pass.customerName}, your Nippon Bill gate pass for vehicle ${pass.vehicle} is ready.` : `Hello ${pass.customerName}, your Nippon Bill gate pass is ready.`,
   identifiers,
   ...jobLines,
+  owing > 1 ? `Total balance due: ₹${rupees(totalDue)}` : "",
   pass.vehicle ? `Show the QR code to security before leaving. This pass allows one exit and stays valid until used. Security will verify your vehicle and confirm exit.`
    : `Show the QR code to security before leaving. This pass allows one exit and stays valid until used. Security will confirm your exit.`,
  ].filter(Boolean).join("\n\n");
