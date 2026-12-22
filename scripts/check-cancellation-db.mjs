@@ -183,6 +183,23 @@ await check_("a cancelled bill frees its token, and its canceller's account can 
   await person("temp", "bp_team_leader", "BBB1"); const b = await submit("bpB"); await cancel("temp", b);
   await db.query("select app_delete_staff($1,$2)", [staff.admin, staff.temp]); const after = await row(b); assert.equal(after.cancelled_by, null); assert.ok(after.cancelled_at);
 });
+await check_("no function in the schema is open to the public API key", async () => {
+  const open = (await db.query(`select p.oid::regprocedure::text f from pg_proc p where p.pronamespace='public'::regnamespace
+    and not exists(select 1 from pg_depend d where d.objid=p.oid and d.deptype='e')
+    and (has_function_privilege('anon',p.oid,'execute') or has_function_privilege('authenticated',p.oid,'execute')) order by 1`)).rows.map(r => r.f);
+  assert.deepEqual(open, []);
+});
+await check_("the server role can still upload, group, release, cancel and issue passes", async () => {
+  const waiting = { hasOtherBills: true, departments: ["service_advisor", "accessories"], totalCount: 2 };
+  const a = await draft("sa", { customer: "ROLE" }), wrong = await draft("sa", { customer: "ROLE2" });
+  await db.exec("set role service_role");
+  try {
+    await confirm(a, { others: waiting }); await confirm(wrong); await cancel("tl", wrong);
+    const group = (await seen("sa", a)).group; assert.equal(group.status, "waiting");
+    await db.query("select app_bill_group_release($1,$2,'No accessories after all')", [staff.sa, group.id]);
+    await collect([a]); assert.equal((await issue(a)).status, "Valid");
+  } finally { await db.exec("reset role"); }
+});
 await check_("only the server can call these functions", async () => {
   for (const f of ["app_cancel_bill(uuid,uuid,text)", "app_keep_bill(uuid,uuid)", "app_set_accessories_canceller(uuid,uuid,boolean)", "app_confirm_upload(uuid,uuid,jsonb,jsonb,boolean,jsonb,jsonb)", "bill_cancel_by(uuid)", "require_bill_canceller(uuid,uuid)", "replacement_matches(uuid)"])
     for (const role of ["anon", "authenticated"]) assert.equal((await one("select has_function_privilege($1,$2,'execute') p", [role, f])).p, false, role + " " + f);
