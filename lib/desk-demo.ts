@@ -1,5 +1,5 @@
 import { arrangementApproved } from "./approval";
-import { canApprove, collected, customerKey, paymentMethod, transactionId, type Snapshot, type Staff } from "./desk";
+import { collected, isCancelled, customerKey, paymentMethod, transactionId, type Snapshot, type Staff } from "./desk";
 export const DEMO_KEY = "service-desk-finance-demo-v1";
 export const demoAccounts = [
   { id: "demo-tl", staff_id: "tl01", full_name: "Meera Menon", role: "team_leader", password: "LeaderDemo!2026" },
@@ -12,7 +12,7 @@ export const demoAccounts = [
   { id: "demo-admin", staff_id: "admin01", full_name: "Centre Administrator", role: "super_admin", password: "AdminDemo!2026" },
 ] as const;
 export function freshDemo(): Snapshot {
-  const staff: Staff[] = demoAccounts.map(p => ({ id:p.id,staff_id:p.staff_id,full_name:p.full_name,role:p.role,active:true,must_change_password:false,branch_id:null }));
+  const staff: Staff[] = demoAccounts.map(p => ({ id:p.id,staff_id:p.staff_id,full_name:p.full_name,role:p.role,active:true,must_change_password:false,branch_id:null,can_cancel_accessories:p.role==="accessories" }));
   return { bills:[],payments:[],staff,audit:[],as_of:new Date().toISOString(),schema_version:2 };
 }
 export function upgradeDemo(snapshot: Snapshot): Snapshot {
@@ -36,18 +36,6 @@ export function upgradeDemo(snapshot: Snapshot): Snapshot {
   next.schema_version = 2;
   return next;
 }
-export function demoCancelBill(snapshot: Snapshot, user: Staff, target: string, reason: string): Snapshot {
-  const next = structuredClone(snapshot);
-  if (!user.active || user.role !== "team_leader" || !canApprove(user)) throw new Error("An approval-authorized Team Leader is required");
-  if (!reason.trim()) throw new Error("Say why this bill is being cancelled");
-  const bill = next.bills.find(b => b.id === target);
-  if (!bill || bill.cancelled_at || bill.approval_status !== "pending" || bill.settlement || !bill.uploads?.confirmed_at
-    || next.payments.some(p => p.bill_id === target)) throw new Error("Only a submitted, not-yet-approved bill with no payments or approval request can be cancelled");
-  const now = new Date().toISOString();
-  bill.cancelled_at = now; bill.cancelled_by = user.id; bill.cancellation_reason = reason.trim();
-  next.audit.unshift({ id: crypto.randomUUID(), bill_id: target, actor_id: user.id, action: "bill_cancelled", created_at: now, detail: { reason: bill.cancellation_reason } });
-  return next;
-}
 export function demoAction(snapshot: Snapshot, user: Staff, action: string, target: string, reason = "", method?: string, otherMethod?: string, reference?: unknown): Snapshot {
   const next = structuredClone(snapshot);
   if (!user.active) throw new Error("Account disabled");
@@ -64,6 +52,7 @@ export function demoAction(snapshot: Snapshot, user: Staff, action: string, targ
     next.payments.push({ ...payment, id: crypto.randomUUID(), amount_paise: -payment.amount_paise, occurred_at: now, recorded_at: now, source: "reversal", reversal_of: target, recorded_by: user.id, reason });
   } else {
     if (user.role !== "cashier" || !bill?.uploads?.confirmed_at) throw new Error("Cashier and submitted bill required");
+    if (isCancelled(bill)) throw new Error("This bill was cancelled. Collect on the bill that replaced it.");
     if (!arrangementApproved(bill.settlement)) throw new Error("TL approval required");
     if (bill.group && bill.group.status !== "complete") throw new Error("Other departments still need to upload this customer's linked bills before payment can be collected");
     if (!["approve", "collect"].includes(action)) throw new Error("Unknown operation");
@@ -72,7 +61,7 @@ export function demoAction(snapshot: Snapshot, user: Staff, action: string, targ
     const alreadyApproved = bill.approval_status === "approved";
     if (!alreadyApproved) {
       const approving = bill;
-      if (next.bills.some(b => b.id !== approving.id && b.approval_status === "approved" && b.invoice_reference?.trim().toUpperCase() === approving.invoice_reference?.trim().toUpperCase())) throw new Error("This invoice has already been approved");
+      if (next.bills.some(b => b.id !== approving.id && !isCancelled(b) && b.approval_status === "approved" && b.invoice_reference?.trim().toUpperCase() === approving.invoice_reference?.trim().toUpperCase())) throw new Error("This invoice has already been approved");
       bill.approval_status = "approved"; bill.approved_at = now; bill.approved_by = user.id;
     }
     if (action === "collect") {

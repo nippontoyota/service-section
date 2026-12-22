@@ -2,7 +2,7 @@ export type Role = "cashier" | "service_advisor" | "super_admin" | "security" | 
 export type Branch = { id: string; code: string; name: string };
 // Every Team Leader approves by default -- can_approve only turns false for a branch that
 // deliberately runs multiple Team Leaders with just one of them holding approval power.
-export type Staff = { id: string; staff_id: string; full_name: string; role: Role; active: boolean; must_change_password: boolean; branch_id: string | null; can_approve?: boolean };
+export type Staff = { id: string; staff_id: string; full_name: string; role: Role; active: boolean; must_change_password: boolean; branch_id: string | null; can_approve?: boolean; can_cancel_accessories?: boolean };
 export const canApprove = (staff: Staff) => staff.can_approve !== false;
 // Roles that upload bills, own drafts, and can raise their own credit/insurance requests.
 export const uploaderRoles: Role[] = ["service_advisor", "accessories", "counter_sale", "service_advisor_bp"];
@@ -21,6 +21,9 @@ export type DeskBill = {
   group?: import("./bill-group").BillGroup | null;
   gate_completed?: boolean;
   cancelled_at?: string | null; cancelled_by?: string | null; cancellation_reason?: string | null;
+  // Sent by the server: the role that answers for cancelling this bill, and the two ends of a replacement.
+  cancel_by?: import("./cancellation").CancelOwner | null; replaces_bill_id?: string | null;
+  replaced_by?: import("./cancellation").BillLink | null; replaces?: import("./cancellation").BillLink | null;
   customer_share_paise?: number | null;
   credit_limit_paise?: number | null;
   customer_phone?: string | null;
@@ -93,7 +96,8 @@ export function groupCustomers(bills: DeskBill[]) {
     const id = bill.customer_id || customerKey(bill);
     const group = groups.get(id) ?? { id, name: bill.customer_name || "Unidentified customer", reference: bill.customer_reference || null, bills: [], total: 0, missingAmounts: 0 };
     group.bills.push(bill);
-    if (bill.amount_paise === null) { if (!isSupportingNote(bill)) group.missingAmounts++; } else group.total += bill.amount_paise;
+    // Listed for the record, but a cancelled invoice is no longer money owed by this customer.
+    if (isCancelled(bill)) { /* no amount */ } else if (bill.amount_paise === null) { if (!isSupportingNote(bill)) group.missingAmounts++; } else group.total += bill.amount_paise;
     groups.set(id, group);
   }
   return [...groups.values()];
@@ -104,7 +108,7 @@ export function groupCustomers(bills: DeskBill[]) {
 export const teamLeaderBranchBills = (bills: DeskBill[], staff: Staff[]) =>
   bills.filter(b => staff.find(p => p.id === b.uploaded_by)?.role === "service_advisor");
 export function report(snapshot: Snapshot, staffId = "") {
-  const bills = snapshot.bills.filter(b => b.uploads?.confirmed_at && !isSupportingNote(b) && (!staffId || b.uploaded_by === staffId));
+  const bills = snapshot.bills.filter(b => b.uploads?.confirmed_at && !isCancelled(b) && !isSupportingNote(b) && (!staffId || b.uploaded_by === staffId));
   const paid = bills.filter(b => isPaid(b, snapshot.payments));
   const unpaid = bills.filter(b => !isPaid(b, snapshot.payments));
   const pending = unpaid.filter(b => b.approval_status !== "approved");
@@ -131,7 +135,7 @@ export function compareCashierTokens(a: DeskBill, b: DeskBill) {
 }
 
 export function cashierDailyReport(snapshot: Snapshot, day: string) {
-  const bills = snapshot.bills.filter(b => b.uploads?.confirmed_at && indiaDate(b.uploads.confirmed_at) === day && !isSupportingNote(b));
+  const bills = snapshot.bills.filter(b => b.uploads?.confirmed_at && indiaDate(b.uploads.confirmed_at) === day && !isCancelled(b) && !isSupportingNote(b));
   const paid = bills.filter(b => isPaid(b, snapshot.payments));
   const unpaid = bills.filter(b => !isPaid(b, snapshot.payments));
   const total = (rows: DeskBill[]) => rows.reduce((sum, b) => sum + (b.amount_paise ?? 0), 0);

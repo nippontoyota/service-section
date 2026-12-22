@@ -1,4 +1,4 @@
-import { isSupportingNote, type DeskBill, type Snapshot, type Staff } from "./desk";
+import { isCancelled, isSupportingNote, type DeskBill, type Snapshot, type Staff } from "./desk";
 
 // Departments that can carry one of a customer's linked invoices. Mirrors the
 // branches' paper "2-INVOICE/SER/B&P/ACC" marking convention.
@@ -51,7 +51,8 @@ export function demoDeclareBillGroups(snapshot: Snapshot, actor: Pick<Staff, "id
     } else continue;
     const group = bill.group;
     if (group.status === "waiting") {
-      const count = snapshot.bills.filter(b => b.group?.id === group.id).length;
+      // A cancelled bill, or one already replaced, is not one of the invoices we are waiting for.
+      const count = snapshot.bills.filter(b => b.group?.id === group.id && !isCancelled(b) && !snapshot.bills.some(r => r.replaces_bill_id === b.id && !isCancelled(r))).length;
       if (count >= group.declared_total) {
         for (const b of snapshot.bills) if (b.group?.id === group.id) b.group = { ...b.group, status: "complete", completed_at: now };
         snapshot.audit.unshift({ id: crypto.randomUUID(), bill_id: null, actor_id: null, action: "bill_group_complete", created_at: now, detail: { groupId: group.id, bills: count } });

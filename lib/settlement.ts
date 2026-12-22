@@ -27,7 +27,7 @@ export function payerBalance(bill: DeskBill, payments: Payment[], payer: "custom
   return (payer === "customer" ? share : insurance ? bill.amount_paise - share : 0) - payerCollected(bill, payments, payer);
 }
 export function releaseCleared(bill: DeskBill, payments: Payment[]) {
-  if (!bill.uploads?.confirmed_at || !cashierAccessible(bill)) return false;
+  if (!bill.uploads?.confirmed_at || isCancelled(bill) || !cashierAccessible(bill)) return false;
   if (isSupportingNote(bill) || isPaid(bill, payments)) return true;
   if (bill.approval_status !== "approved" || !bill.settlement || bill.settlement.revoked || bill.amount_paise === null) return false;
   return bill.settlement.kind === "insurance" ? payerBalance(bill, payments) === 0
@@ -45,12 +45,12 @@ export function settlementStatus(bill: DeskBill, payments: Payment[]) {
 }
 export function sameVehicleBills(selected: DeskBill, bills: DeskBill[]) {
   const vehicle = vehicleKey(selected.vehicle_no_display);
-  return bills.filter(b => b.uploads?.confirmed_at && (b.id === selected.id || (vehicleKey(b.vehicle_no_display) === vehicle && (b.customer_id || customerKey(b)) === (selected.customer_id || customerKey(selected)))))
+  return bills.filter(b => b.uploads?.confirmed_at && !isCancelled(b) && (b.id === selected.id || (vehicleKey(b.vehicle_no_display) === vehicle && (b.customer_id || customerKey(b)) === (selected.customer_id || customerKey(selected)))))
     .sort((a, b) => (a.invoice_date || "9999").localeCompare(b.invoice_date || "9999") || a.id.localeCompare(b.id));
 }
 export function sameCustomerBills(selected: DeskBill, bills: DeskBill[]) {
   const customer = selected.customer_id || customerKey(selected);
-  return bills.filter(b => (b.customer_id || customerKey(b)) === customer)
+  return bills.filter(b => !isCancelled(b) && (b.customer_id || customerKey(b)) === customer)
     .sort((a, b) => (a.invoice_date || "9999").localeCompare(b.invoice_date || "9999") || a.id.localeCompare(b.id));
 }
 export function cashierRows(snapshot: Snapshot, tab: string, day: string, query: string) {
@@ -128,6 +128,7 @@ export function demoSettlement(snapshot: Snapshot, actor: Staff, request: Settle
   } else {
     if (actor.role !== "cashier") throw new Error("Cashier role required");
     bills = request.entries.map(e => { const b = next.bills.find(b => b.id === e.billId); if (!b) throw new Error("Bill not found"); return b; });
+    if (bills.some(isCancelled)) throw new Error("This bill was cancelled. Collect on the bill that replaced it.");
     const allowed = sameCustomerBills(bills[0], next.bills);
     if (bills.some(b => !allowed.includes(b) || !b.uploads?.confirmed_at || isSupportingNote(b) || b.amount_paise === null || !b.invoice_date || !b.invoice_reference?.trim())) throw new Error("Readable submitted bills for one customer required");
     for (const [index, bill] of bills.entries()) {

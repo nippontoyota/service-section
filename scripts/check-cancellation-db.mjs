@@ -1,0 +1,191 @@
+// Bill cancellation against the real migrations, in an isolated in-process PostgreSQL.
+// Set PGLITE_PATH to an installed @electric-sql/pglite package.
+import assert from "node:assert/strict";
+import { randomUUID, createHash } from "node:crypto";
+import { readFileSync, readdirSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+const at = file => process.env.PGLITE_PATH ? pathToFileURL(process.env.PGLITE_PATH + "/dist/" + file).href : "@electric-sql/pglite" + (file === "index.js" ? "" : "/contrib/pg_trgm");
+const { PGlite } = await import(at("index.js"));
+const { pg_trgm } = await import(at("contrib/pg_trgm.js"));
+const db = new PGlite({ extensions: { pg_trgm } });
+await db.exec(`create role anon; create role authenticated; create role service_role bypassrls;
+create schema auth; create table auth.users(id uuid primary key);
+create function auth.uid() returns uuid language sql stable as $$ select null::uuid $$;
+create schema storage;
+create table storage.buckets(id text primary key,name text,public boolean,file_size_limit bigint,allowed_mime_types text[]);
+create table storage.objects(id uuid primary key default gen_random_uuid(),bucket_id text,name text);
+alter table storage.objects enable row level security;
+create function storage.foldername(text) returns text[] language sql as $$ select string_to_array($1,'/') $$;
+create publication supabase_realtime;`);
+for (const file of readdirSync("supabase/migrations").sort()) if (file.endsWith(".sql")) await db.exec(readFileSync("supabase/migrations/" + file, "utf8"));
+
+const one = async (sql, args = []) => (await db.query(sql, args)).rows[0];
+const branches = {}, staff = {};
+for (const code of ["AAA1", "BBB1"]) branches[code] = (await one("insert into branches(code,name) values($1,$1) returning id", [code])).id;
+async function person(key, role, branch, extra = "") {
+  staff[key] = (await one(`insert into profiles(staff_id,full_name,role,must_change_password,branch_id${extra && ",can_approve"}) values('u_'||lower($1),$1,$2,false,$3${extra && "," + extra}) returning id`, [key, role, branch && branches[branch]])).id;
+}
+await person("admin", "super_admin", null);
+for (const [key, role] of [["tl", "team_leader"], ["bptl", "bp_team_leader"], ["sa", "service_advisor"], ["bp", "service_advisor_bp"], ["cs", "counter_sale"], ["acc1", "accessories"], ["acc2", "accessories"], ["cashier", "cashier"], ["guard", "security"], ["accounts", "accounts_head"]]) await person(key, role, "AAA1");
+await person("oversight", "team_leader", "AAA1", "false");
+for (const [key, role] of [["tlB", "team_leader"], ["bpB", "service_advisor_bp"], ["accB", "accessories"]]) await person(key, role, "BBB1");
+
+let serial = 0;
+async function draft(by, { customer, amount = 100000, vehicle = "KL01AB1234", reference } = {}) {
+  const upload = randomUUID(), id = randomUUID(); serial++;
+  await db.query("insert into uploads(id,uploaded_by,storage_path,original_filename,status,file_hash) values($1,$2,$1::uuid::text,'t.pdf','review',$3)", [upload, staff[by], createHash("sha256").update(id).digest("hex")]);
+  await db.query(`insert into bills(id,upload_id,uploaded_by,page_from,page_to,connection_key,connection_key_type,customer_reference,customer_name,vehicle_no_display,invoice_reference,invoice_date,amount_paise,payment_route)
+    values($1,$2,$3,1,1,'x','reference',$4,'Test Customer',$5,$6,'2026-12-20',$7,'ordinary')`, [id, upload, staff[by], customer ?? "C" + serial, vehicle, reference ?? "INV-" + serial, amount]);
+  return { id, upload, by, amount };
+}
+const confirm = (b, { others = { hasOtherBills: false }, replacements = {} } = {}) => db.query("select app_confirm_upload($1,$2,$3,$4,false,$5,$6)",
+  [staff[b.by], b.upload, "{}", JSON.stringify({ [b.id]: { skipWhatsApp: true, phone: null } }), JSON.stringify({ [b.id]: others }), replacements && JSON.stringify(replacements)]);
+const submit = async (by, options = {}, rest) => { const b = await draft(by, options); await confirm(b, rest); return b; };
+const cancel = (who, b, reason = "Wrong invoice") => db.query("select app_cancel_bill($1,$2,$3)", [staff[who], b.id, reason]);
+const row = b => one("select * from bills where id=$1", [b.id]);
+const snapshot = async who => (await one("select app_desk_snapshot($1) s", [staff[who]])).s;
+const seen = async (who, b) => (await snapshot(who)).bills.find(x => x.id === b.id);
+const collect = (bills, who = "cashier", payer = "customer") => db.query("select app_settle_bills($1,$2,$3)", [staff[who], randomUUID(), JSON.stringify({ action: "collect_batch", payer, details: {}, entries: bills.map(b => ({ billId: b.id, amountPaise: b.amount, method: "Cash", transactionId: null })) })]);
+const issue = async b => { const id = randomUUID(), hash = createHash("sha256").update(id).digest("hex"); return { hash, ...(await one("select app_issue_gate_pass($1,$2,'+919876543210',$3,$4,'[]') r", [staff.cashier, b.id, id, hash])).r }; };
+const check = async (pass, exit = false) => (await one("select app_check_gate_pass($1,$2,$3) r", [staff.guard, pass.hash, exit])).r;
+const request = (who, payload) => db.query("select app_approval_action($1,$2,$3)", [staff[who], randomUUID(), JSON.stringify(payload)]);
+const details = { contactPerson: "A", contactNumber: "9876543210", dueDate: "2099-01-01", remarks: "ok" };
+const credit = async (bills, extra = {}) => request(bills[0].by, { action: "save_request", kind: "credit", details: { ...details, responsibleStaffId: staff[bills[0].by] }, entries: bills.map(b => ({ billId: b.id, creditPaise: b.amount })), ...extra });
+const caseOf = async b => one("select s.* from settlement_cases s join bills b on b.settlement_id=s.id where b.id=$1", [b.id]);
+const step = async (who, action, b, extra = {}) => { const s = await caseOf(b); return request(who, { action, settlementId: s.id, revision: s.revision, ...extra }); };
+let passed = 0; const only = process.argv[2];
+async function check_(name, run) { if (only && !name.includes(only)) return; try { await run(); passed++; console.log("ok  ", name); } catch (e) { console.log("FAIL", name, "\n    ", e.message); process.exitCode = 1; } }
+
+await check_("each department has its own canceller, and nobody else can", async () => {
+  await db.query("select app_set_accessories_canceller($1,$2,true)", [staff.admin, staff.acc1]);
+  const everyone = ["tl", "oversight", "bptl", "sa", "bp", "cs", "acc1", "acc2", "cashier", "accounts", "admin", "tlB", "accB"];
+  for (const [by, allowed] of [["sa", "tl"], ["cs", "tl"], ["bp", "bptl"], ["acc2", "acc1"], ["acc1", "acc1"]]) {
+    const b = await submit(by);
+    for (const who of everyone.filter(x => x !== allowed)) await assert.rejects(cancel(who, b), /not authorised|not found in your branch|cancels this one|can cancel this/, `${who} must not cancel ${by}`);
+    assert.equal((await row(b)).cancelled_at, null);
+    await cancel(allowed, b);
+    const after = await row(b);
+    assert.ok(after.cancelled_at); assert.equal(after.cancelled_by, staff[allowed]); assert.equal(after.cancellation_reason, "Wrong invoice");
+    assert.equal((await one("select count(*)::int n from audit_events where bill_id=$1 and action='bill_cancelled'", [b.id])).n, 1);
+    await assert.rejects(cancel(allowed, b), /already cancelled/);
+  }
+});
+await check_("BP bill moves to the Team Leader while other departments' bills are live, and back", async () => {
+  const bp = await submit("bp", { customer: "MIX" }), sa = await submit("sa", { customer: "MIX", amount: 5000 });
+  assert.equal((await seen("bptl", bp)).cancel_by, "team_leader"); assert.equal((await seen("tl", bp)).cancel_by, "team_leader");
+  await assert.rejects(cancel("bptl", bp), /Only the approving Team Leader/);
+  await cancel("tl", sa);
+  assert.equal((await seen("bptl", bp)).cancel_by, "bp_team_leader"); assert.equal(await seen("tl", bp), undefined);
+  await assert.rejects(cancel("tl", bp), /only has BP bills/);
+  const elsewhere = await submit("sa", { customer: "MIX", vehicle: "KL99ZZ9999", amount: 7000 });
+  assert.equal((await seen("bptl", bp)).cancel_by, "bp_team_leader", "another vehicle does not count"); assert.ok(elsewhere);
+  await cancel("bptl", bp);
+});
+await check_("a branch without a BP Team Leader falls back to its approving Team Leader", async () => {
+  const b = await submit("bpB"); assert.equal((await seen("tlB", b)).cancel_by, "team_leader"); await assert.rejects(cancel("tl", b), /branch/); await cancel("tlB", b);
+});
+await check_("who sees which bills", async () => {
+  const mine = await submit("acc1"), theirs = await submit("acc2"), counter = await submit("cs"), pending = await draft("acc2");
+  assert.ok(await seen("acc1", theirs)); assert.equal(await seen("acc1", pending), undefined, "colleague's draft stays private");
+  assert.equal(await seen("acc2", mine), undefined, "no power, no extra visibility"); assert.equal(await seen("acc1", counter), undefined);
+  assert.ok(await seen("tl", counter)); assert.equal(await seen("oversight", counter), undefined); assert.equal(await seen("tl", theirs), undefined); assert.equal(await seen("tlB", counter), undefined);
+});
+await check_("one accessories canceller per branch, admin only, cleared with the role or login", async () => {
+  const set = (who, target, on) => db.query("select app_set_accessories_canceller($1,$2,$3)", [staff[who], staff[target], on]);
+  const has = async key => (await one("select can_cancel_accessories c from profiles where id=$1", [staff[key]])).c;
+  await set("admin", "acc1", true);
+  await assert.rejects(set("admin", "acc2", true), /acc1 already cancels/); await assert.rejects(set("tl", "acc2", true), /Super admin/); await assert.rejects(set("admin", "sa", true), /active accessories/);
+  await set("admin", "accB", true); assert.ok(await has("accB"), "another branch has its own");
+  await db.query("update profiles set active=false where id=$1", [staff.acc1]); assert.equal(await has("acc1"), false);
+  await db.query("update profiles set active=true where id=$1", [staff.acc1]); await set("admin", "acc2", true);
+  await db.query("update profiles set role='service_advisor' where id=$1", [staff.acc2]); assert.equal(await has("acc2"), false);
+  await db.query("update profiles set role='accessories' where id=$1", [staff.acc2]);
+  const b = await submit("acc2"); await assert.rejects(cancel("acc1", b), /not authorised/); await set("admin", "acc1", true); await cancel("acc1", b);
+});
+await check_("full path: invoice, replace, cancel, pay the new one, gate pass, exit", async () => {
+  const old = await submit("sa", { customer: "PATH" }), next = await draft("sa", { customer: "PATH" });
+  await assert.rejects(confirm(next), /Say whether .* replaces it/);
+  await assert.rejects(confirm(next, { replacements: { [next.id]: randomUUID() } }), /has changed/);
+  await confirm(next, { replacements: { [next.id]: old.id } });
+  assert.equal((await seen("tl", old)).replaced_by.id, next.id); assert.equal((await seen("sa", next)).replaces.id, old.id); assert.equal((await seen("sa", next)).replaces.cancelled, false);
+  assert.equal((await row(old)).cancelled_at, null, "never cancelled automatically");
+  await collect([next]);
+  assert.match((await issue(next)).error, /not cleared/, "the old bill still blocks release until someone decides");
+  await cancel("tl", old, "Replaced");
+  await assert.rejects(collect([old]), /was cancelled/); await assert.rejects(db.query("select app_desk_action($1,'approve',$2)", [staff.cashier, old.id]), /was cancelled/); await assert.rejects(db.query("select app_desk_action($1,'collect',$2,'','Cash')", [staff.cashier, old.id]), /was cancelled/);
+  await assert.rejects(credit([old]), /available invoices/); assert.match((await issue(old)).error, /was cancelled/);
+  const pass = await issue(next); assert.equal(pass.status, "Valid"); assert.deepEqual(pass.documents.map(d => d.billId), [next.id]);
+  assert.equal((await check(pass, true)).confirmed, true);
+  await assert.rejects(cancel("tl", next), /already left/);
+});
+await check_("separate bill, older tab, and keeping both", async () => {
+  const a = await submit("sa", { customer: "KEEP" }), b = await draft("sa", { customer: "KEEP" });
+  await confirm(b, { replacements: { [b.id]: false } }); assert.equal((await row(b)).replaces_bill_id, null);
+  const c = await draft("sa", { customer: "KEEP" }); await confirm(c, { replacements: null }); assert.equal((await row(c)).replaces_bill_id, null, "a tab from before this change still submits");
+  const d = await draft("sa", { customer: "KEEP" }); await confirm(d, { replacements: { [d.id]: a.id } });
+  await assert.rejects(db.query("select app_keep_bill($1,$2)", [staff.bptl, a.id]), /Only the approving Team Leader/);
+  await db.query("select app_keep_bill($1,$2)", [staff.tl, a.id]); assert.equal((await row(d)).replaces_bill_id, null); assert.equal((await row(a)).cancelled_at, null);
+  await assert.rejects(db.query("select app_keep_bill($1,$2)", [staff.tl, a.id]), /No cancellation request/);
+  const e = await draft("sa", { customer: "KEEP", amount: 99999 }); await confirm(e);
+});
+await check_("collected money blocks cancelling until it is reversed", async () => {
+  const b = await submit("sa"); await collect([b]);
+  await assert.rejects(cancel("tl", b), /Money has been collected/);
+  const p = await one("select id from payments where bill_id=$1", [b.id]); await db.query("select app_desk_action($1,'reverse',$2,'Wrong bill')", [staff.admin, p.id]);
+  await cancel("tl", b);
+  const again = await submit("sa", { reference: (await row(b)).invoice_reference }); await collect([again]);
+  assert.equal((await row(again)).status, "paid", "the freed invoice number can be paid again");
+});
+await check_("single credit request: cancelling closes it and revokes the gate pass", async () => {
+  const b = await submit("sa"); await credit([b]); await step("sa", "submit_request", b);
+  await step("tl", "approve_request", b, { kind: "credit", details: { ...details, responsibleStaffId: staff.sa }, entries: [{ billId: b.id, creditPaise: b.amount }] }); await step("cashier", "acknowledge_request", b);
+  const pass = await issue(b); assert.equal(pass.status, "Valid");
+  await cancel("tl", b); assert.equal((await caseOf(b)).state, "revoked"); assert.equal((await caseOf(b)).revoked, true); assert.equal((await check(pass)).status, "Revoked");
+});
+await check_("BP Team Leader cancels a BP credit bill but still cannot approve one", async () => {
+  const b = await submit("bp"); await credit([b]); await step("bp", "submit_request", b);
+  await assert.rejects(step("bptl", "approve_request", b, { kind: "credit", details: { ...details, responsibleStaffId: staff.bp }, entries: [{ billId: b.id, creditPaise: b.amount }] }), /approval-authorized/);
+  await cancel("bptl", b); assert.equal((await caseOf(b)).revoked, true);
+});
+await check_("shared request: reject, advisor removes the wrong bill, others carry on", async () => {
+  const wrong = await submit("sa", { customer: "SHARE" }), good = await submit("sa", { customer: "SHARE", amount: 20000 });
+  await credit([wrong, good]); await step("sa", "submit_request", good);
+  await assert.rejects(cancel("tl", wrong), /shares a request/); await step("tl", "return_request", good, { reason: "Wrong bill on it" }); await assert.rejects(cancel("tl", wrong), /shares a request/);
+  const s = await caseOf(good), stranger = await submit("sa", { customer: "SHARE", amount: 30000 });
+  await assert.rejects(credit([good, stranger], { settlementId: s.id, revision: s.revision }), /selection is locked/, "still cannot add a bill");
+  await credit([good], { settlementId: s.id, revision: s.revision });
+  assert.equal((await row(wrong)).settlement_id, null); assert.equal((await row(wrong)).payment_route, "ordinary"); await cancel("tl", wrong); await cancel("tl", stranger);
+  await step("sa", "submit_request", good);
+  await assert.rejects(step("tl", "approve_request", good, { kind: "credit", details: { ...details, responsibleStaffId: staff.sa }, entries: [{ billId: wrong.id, creditPaise: 1 }] }), /locked/);
+  await step("tl", "approve_request", good, { kind: "credit", details: { ...details, responsibleStaffId: staff.sa }, entries: [{ billId: good.id, creditPaise: good.amount }] }); await step("cashier", "acknowledge_request", good);
+  assert.equal((await issue(good)).status, "Valid");
+});
+await check_("shared approved request needs the administrator to revoke it first", async () => {
+  const a = await submit("sa", { customer: "APPR" }), b = await submit("sa", { customer: "APPR", amount: 20000 }); await credit([a, b]); await step("sa", "submit_request", a);
+  await step("tl", "approve_request", a, { kind: "credit", details: { ...details, responsibleStaffId: staff.sa }, entries: [a, b].map(x => ({ billId: x.id, creditPaise: x.amount })) });
+  await assert.rejects(cancel("tl", a), /administrator must revoke/);
+  await db.query("select app_settle_bills($1,$2,$3)", [staff.admin, randomUUID(), JSON.stringify({ action: "revoke_settlement", settlementId: (await caseOf(a)).id, entries: [], payer: "customer", details: { remarks: "wrong" } })]);
+  await cancel("tl", a); await credit([b]); assert.equal((await caseOf(b)).state, "draft");
+});
+await check_("waiting groups count only live bills, and a replacement takes the old bill's place", async () => {
+  const two = { hasOtherBills: true, departments: ["service_advisor", "accessories"], totalCount: 2 };
+  const old = await submit("sa", { customer: "GRP" }, { others: two }), next = await draft("sa", { customer: "GRP" });
+  await confirm(next, { replacements: { [next.id]: old.id } });
+  const status = async b => (await one("select g.status from bill_groups g join bills b on b.group_id=g.id where b.id=$1", [b.id]))?.status;
+  assert.equal(await status(next), "waiting", "old and new are one invoice, accessories is still missing");
+  await cancel("tl", old); const acc = await submit("acc2", { customer: "GRP", amount: 3000 }); assert.equal(await status(next), "complete");
+  const after = await draft("sa", { customer: "GRP" }); await confirm(after, { others: two, replacements: { [after.id]: next.id } }); assert.equal(await status(after), "complete", "not left waiting for bills already in");
+  await cancel("tl", next); await collect([after, acc]); assert.equal((await issue(after)).status, "Valid");
+});
+await check_("a cancelled bill frees its token, and its canceller's account can be deleted", async () => {
+  const withToken = async () => { const b = await draft("sa"); await db.query("update bills set token_number='T7' where id=$1", [b.id]); return b; };
+  const first = await withToken(), second = await withToken(); await confirm(first); await assert.rejects(confirm(second), /already assigned/); await cancel("tl", first); await confirm(second);
+  await person("temp", "bp_team_leader", "BBB1"); const b = await submit("bpB"); await cancel("temp", b);
+  await db.query("select app_delete_staff($1,$2)", [staff.admin, staff.temp]); const after = await row(b); assert.equal(after.cancelled_by, null); assert.ok(after.cancelled_at);
+});
+await check_("only the server can call these functions", async () => {
+  for (const f of ["app_cancel_bill(uuid,uuid,text)", "app_keep_bill(uuid,uuid)", "app_set_accessories_canceller(uuid,uuid,boolean)", "app_confirm_upload(uuid,uuid,jsonb,jsonb,boolean,jsonb,jsonb)", "bill_cancel_by(uuid)", "require_bill_canceller(uuid,uuid)", "replacement_matches(uuid)"])
+    for (const role of ["anon", "authenticated"]) assert.equal((await one("select has_function_privilege($1,$2,'execute') p", [role, f])).p, false, role + " " + f);
+  assert.equal((await one("select has_function_privilege('service_role','app_cancel_bill(uuid,uuid,text)','execute') p")).p, true);
+});
+console.log(passed + " passed" + (process.exitCode ? ", with failures" : "")); process.exit();

@@ -6,6 +6,7 @@ import { loadDesk } from "@/lib/desk-session";
 import { isUploaderRole, paymentMethod, transactionId } from "@/lib/desk";
 import { approvalActions, normalizeApprovalRequest } from "@/lib/approval";
 import { normalizeSettlementRequest } from "@/lib/settlement";
+import { cancelsAccessories } from "@/lib/cancellation";
 export const runtime = "nodejs";
 export const maxDuration = 60;
 const json = (value: unknown, status = 200) => NextResponse.json(value, { status, headers: { "Cache-Control": "no-store" } });
@@ -42,11 +43,21 @@ export async function POST(request: Request) {
       if (error?.code === "PGRST202") throw new Error("Transaction IDs require the latest database migration. Ask your administrator to apply it.");
       if (error) throw new Error(error.code === "23505" ? "This invoice has already been approved. Open the existing bill." : error.message);
     } else if (body.action === "cancel_bill") {
-      if (profile.role !== "team_leader" || profile.can_approve === false) throw new Error("An approval-authorized Team Leader is required");
+      // Which of these roles answers for this particular bill is decided in the database.
+      if (!["team_leader", "bp_team_leader", "accessories"].includes(profile.role)) throw new Error("You are not authorised to cancel bills");
       if (typeof body.reason !== "string" || !body.reason.trim()) throw new Error("Say why this bill is being cancelled");
       const { error } = await service.rpc("app_cancel_bill", { staff: user.id, target: body.target, reason: body.reason });
       if (error?.code === "PGRST202") throw new Error("Cancelling a bill requires the latest database migration. Ask your administrator to apply it.");
       if (error) throw new Error(error.message);
+    } else if (body.action === "keep_bill") {
+      if (!["team_leader", "bp_team_leader", "accessories"].includes(profile.role)) throw new Error("You are not authorised to cancel bills");
+      const { error } = await service.rpc("app_keep_bill", { staff: user.id, target: body.target });
+      if (error) throw new Error(error.code === "PGRST202" ? "Cancellation requests require the latest database migration. Ask your administrator to apply it." : error.message);
+    } else if (body.action === "accessories_canceller") {
+      if (profile.role !== "super_admin") throw new Error("Super admin role required");
+      if (typeof body.enabled !== "boolean") throw new Error("Choose whether this person can cancel accessories bills");
+      const { error } = await service.rpc("app_set_accessories_canceller", { actor: user.id, target: body.target, enabled: body.enabled });
+      if (error) throw new Error(error.code === "PGRST202" ? "This setting requires the latest database migration. Ask your administrator to apply it." : error.message);
     } else if (body.action === "release_bill_group") {
       if (!isUploaderRole(profile.role)) throw new Error("Service advisor role required");
       const { error } = await service.rpc("app_bill_group_release", { staff: user.id, target_group: body.target, reason: body.reason ?? "" });
@@ -78,7 +89,9 @@ export async function POST(request: Request) {
       const { data: bill, error } = await service.from("bills")
         .select("upload_id,uploaded_by,uploads!inner(storage_path,confirmed_at)").eq("id", body.target).single();
       if (error || !bill) throw new Error("Bill not accessible");
-      if (isUploaderRole(profile.role) && bill.uploaded_by !== user.id) throw new Error("Bill not accessible");
+      // The assigned accessories person opens colleagues' bills to check them before cancelling.
+      const answersFor = cancelsAccessories(profile) && visible.bills.some((b: { id: string; cancel_by?: string }) => b.id === body.target && b.cancel_by === "accessories");
+      if (isUploaderRole(profile.role) && bill.uploaded_by !== user.id && !answersFor) throw new Error("Bill not accessible");
       const upload = bill.uploads as unknown as { storage_path: string; confirmed_at: string | null };
       if (profile.role === "cashier" && !upload.confirmed_at) throw new Error("PDF not accessible");
       return json({ url: `/api/bills/${body.target}/pdf`, uploadId: body.target, expiresAt: Date.now() + 300_000 });

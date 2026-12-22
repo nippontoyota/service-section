@@ -1,4 +1,4 @@
-import { balance, collected, customerKey, indiaDate, isSupportingNote, isUploaderRole, type DeskBill, type Snapshot, type Staff } from './desk';
+import { balance, collected, customerKey, indiaDate, isCancelled, isSupportingNote, isUploaderRole, type DeskBill, type Snapshot, type Staff } from './desk';
 import { payerCollected, vehicleKey, type Settlement, type SettlementDetails } from './settlement';
 
 export const approvalActions = ['save_request', 'submit_request', 'approve_request', 'return_request', 'acknowledge_request', 'add_followup', 'set_bill_route', 'issue_receipt'] as const;
@@ -83,11 +83,16 @@ export function demoApproval(snapshot: Snapshot, actor: Staff, r: ApprovalReques
     if (r.action === 'save_request') {
       if (!isUploaderRole(actor.role) || (s && (s.recorded_by !== actor.id || !['draft', 'returned'].includes(approvalState(s))))) throw new Error('Advisor draft required');
       const chosen = r.entries.map(e => next.bills.find(b => b.id === e.billId));
-      if (chosen.some(b => !b || b.uploaded_by !== actor.id || isSupportingNote(b) || b.gate_completed || (b.settlement && b.settlement.id !== s?.id && !b.settlement.revoked))) throw new Error('Select your available invoices');
+      if (chosen.some(b => !b || isCancelled(b) || b.uploaded_by !== actor.id || isSupportingNote(b) || b.gate_completed || (b.settlement && b.settlement.id !== s?.id && !b.settlement.revoked))) throw new Error('Select your available invoices');
       const first = chosen[0]!;
       if (chosen.some(b => customerKey(b!) !== customerKey(first) || (b!.id !== first.id && (!vehicleKey(first.vehicle_no_display) || vehicleKey(b!.vehicle_no_display) !== vehicleKey(first.vehicle_no_display))))) throw new Error('Select one customer and vehicle');
-      if (s && (chosen.length !== bills.length || chosen.some(b => !bills.includes(b!)))) throw new Error('Request bill selection is locked');
+      // An advisor may take bills off their own draft or returned request, never add to it.
+      if (s && chosen.some(b => !bills.includes(b!))) throw new Error('Request bill selection is locked');
       if (!s && chosen.some(b => collected(b!, next.payments) > 0 && !b!.settlement?.revoked)) throw new Error('Correct existing collections before starting a request');
+      for (const b of bills) if (!chosen.includes(b)) {
+        b.settlement = null; b.customer_share_paise = null; b.credit_limit_paise = null; b.payment_route = b.uploads?.confirmed_at ? 'ordinary' : null;
+        next.audit.unshift({ id: crypto.randomUUID(), bill_id: b.id, actor_id: actor.id, action: 'removed_from_request', created_at: now, detail: { settlementId: s?.id } });
+      }
       bills = chosen as DeskBill[];
       s = { id: r.settlementId || r.requestId, number: s?.number || Math.max(0, ...next.bills.map(b => b.settlement?.number || 0)) + 1, kind: r.kind!, details: r.details, revoked: false,
         created_at: s?.created_at || now, recorded_by: actor.id, advisor_name: actor.full_name, state: 'draft', revision: (s?.revision || 0) + 1, proposal: r.entries, followups: s?.followups || [] };

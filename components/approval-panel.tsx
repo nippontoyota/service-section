@@ -1,6 +1,6 @@
 "use client";
 import { useRef, useState } from 'react';
-import { balance, canApprove, collected, customerKey, indiaDate, isUploaderRole, money, type DeskBill, type Snapshot, type Staff } from '@/lib/desk';
+import { balance, canApprove, collected, customerKey, indiaDate, isCancelled, isUploaderRole, money, type DeskBill, type Snapshot, type Staff } from '@/lib/desk';
 import { approvalState, arrangementApproved, settlementFullyPaid, type ApprovalEntry } from '@/lib/approval';
 import { payerBalance, rupees, vehicleKey, type SettlementDetails } from '@/lib/settlement';
 
@@ -20,7 +20,7 @@ export function ApprovalPanel({ bill, snapshot, actor, busy, onSubmit, demo = fa
     dueDate: indiaDate(),
     ...s?.details,
   });
-  const related = snapshot.bills.filter(b => s && !s.revoked ? b.settlement?.id === s.id : b.uploaded_by === actor.id && b.amount_paise !== null && !b.gate_completed && (!b.settlement || b.settlement.revoked) && (!collected(b, snapshot.payments) || b.settlement?.revoked) && customerKey(b) === customerKey(bill) && (b.id === bill.id || (vehicleKey(bill.vehicle_no_display) && vehicleKey(b.vehicle_no_display) === vehicleKey(bill.vehicle_no_display))));
+  const related = snapshot.bills.filter(b => s && !s.revoked ? b.settlement?.id === s.id : b.uploaded_by === actor.id && !isCancelled(b) && b.amount_paise !== null && !b.gate_completed && (!b.settlement || b.settlement.revoked) && (!collected(b, snapshot.payments) || b.settlement?.revoked) && customerKey(b) === customerKey(bill) && (b.id === bill.id || (vehicleKey(bill.vehicle_no_display) && vehicleKey(b.vehicle_no_display) === vehicleKey(bill.vehicle_no_display))));
   // Default to every related bill for the same customer/vehicle, not just the one clicked --
   // advisors forgetting to repeat the credit/insurance choice across sibling bills caused a
   // real production mistake; the checkbox list below is the override for a bill that really
@@ -82,7 +82,7 @@ export function ApprovalPanel({ bill, snapshot, actor, busy, onSubmit, demo = fa
           <label>Responsible staff<select value={details.responsibleStaffId || ''} disabled={busy} onChange={e => change('responsibleStaffId', e.target.value)}><option value="">Select staff</option>{snapshot.staff.filter(p => p.active && isUploaderRole(p.role)).map(p => <option key={p.id} value={p.id}>{p.full_name}</option>)}</select></label>
           <label>{kind === 'insurance' ? 'Expected insurer payment date' : 'Credit due date'}<input type="date" min={indiaDate()} value={details.dueDate || ''} disabled={busy} onChange={e => change('dueDate', e.target.value)}/></label>
         </div>
-        <div className="sd-allocations">{related.map(b => <div className="sd-approval-invoice" key={b.id}><label><input type="checkbox" checked={selected.includes(b.id)} disabled={busy || Boolean(s && !s.revoked)} onChange={e => setSelected(v => e.target.checked ? [...v, b.id] : v.filter(id => id !== b.id))}/>{b.invoice_reference} · {money(b.amount_paise)}<small>{b.invoice_date} · Job {b.job_card_reference || '—'} · {b.vehicle_no_display}</small></label>
+        <div className="sd-allocations">{related.map(b => <div className="sd-approval-invoice" key={b.id}><label><input type="checkbox" checked={selected.includes(b.id)} disabled={busy || Boolean(s && !s.revoked && !isUploaderRole(actor.role))} onChange={e => setSelected(v => e.target.checked ? [...v, b.id] : v.filter(id => id !== b.id))}/>{b.invoice_reference} · {money(b.amount_paise)}<small>{b.invoice_date} · Job {b.job_card_reference || '—'} · {b.vehicle_no_display}</small></label>
           <label>{kind === 'insurance' ? 'Customer pays (₹)' : 'Requested credit (₹)'}<input type="number" min="0" step="0.01" max={(b.amount_paise || 0) / 100} disabled={busy || !selected.includes(b.id)} value={amountFor(b)} onChange={e => setAmounts(v => ({ ...v, [b.id]: e.target.value }))}/></label>
           <small>{kind === 'insurance' ? 'Insurer pays' : 'Required at cashier'}: {money(Math.max(0, (kind === 'insurance' ? b.amount_paise || 0 : balance(b, snapshot.payments) || 0) - Math.round(Number(amountFor(b)) * 100)))}</small>
           {kind === 'insurance' && <label className="sd-liability-toggle"><input type="checkbox" disabled={busy || !selected.includes(b.id)} checked={Boolean(liabilityMode[b.id])} onChange={e => {
@@ -102,6 +102,7 @@ export function ApprovalPanel({ bill, snapshot, actor, busy, onSubmit, demo = fa
             <small>Difference amount: {money(Math.max(0, (b.amount_paise || 0) - rupees(approvedAmount[b.id] || '0')))}</small>
           </div>}
         </div>)}</div>
+        {isUploaderRole(actor.role) && s && !s.revoked && selected.length < related.length && <p className="sd-warning">Saving takes the unticked bill{related.length - selected.length === 1 ? '' : 's'} off this request. A bill you already submitted then becomes an ordinary cash bill.</p>}
         <label>Reason / remarks<textarea maxLength={1000} value={details.remarks || ''} disabled={busy} onChange={e => change('remarks', e.target.value)}/></label>
       </>
       <button className="sd-primary sd-no-print" disabled={busy || !selected.length}>{actor.role === 'team_leader' ? 'Approve final terms' : 'Save request draft'}</button>

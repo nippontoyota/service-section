@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { AuthenticationError, requireRole } from "@/lib/supabase-server";
 import { tokenNumber, uploaderRoles } from "@/lib/desk";
+import { normalizeReplacements } from "@/lib/cancellation";
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   try {
@@ -16,6 +17,10 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     catch (error) { return NextResponse.json({ error: (error as Error).message }, { status: 400 }); }
     const declarations = body?.declarations ?? {};
     if (!declarations || typeof declarations !== "object" || Array.isArray(declarations)) return NextResponse.json({ error: "Say whether this customer has other bills for every invoice" }, { status: 400 });
+    // Absent from a browser tab opened before this question existed; the database then does not enforce it.
+    let replacements: ReturnType<typeof normalizeReplacements>;
+    try { replacements = normalizeReplacements(body?.replacements); }
+    catch (error) { return NextResponse.json({ error: (error as Error).message }, { status: 400 }); }
     // Bill delivery is external. Ignore legacy client phone/sharing choices and
     // use the existing transaction's no-sharing path for every owned bill.
     const { data: bills, error: billsError } = await service.from("bills")
@@ -24,7 +29,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     const contacts = Object.fromEntries(bills.map(bill => [bill.id, { phone: null, skipWhatsApp: true }]));
     const { data, error } = await service.rpc("app_confirm_upload", {
       staff: user.id, target: id, tokens: normalizedTokens, contacts,
-      require_token: false, declarations,
+      require_token: false, declarations, ...(replacements ? { replacements } : {}),
     }).single();
     if (error) {
       if (error.code === "23505" && error.message.includes("uploads_confirmed_hash_unique")) {
