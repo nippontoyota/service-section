@@ -1,4 +1,5 @@
 import { balance, collected, customerKey, indiaDate, isCancelled, isSupportingNote, isUploaderRole, type DeskBill, type Snapshot, type Staff } from './desk';
+import { demoResponsible, employeeProblem } from './employees';
 import { payerCollected, vehicleKey, type Settlement, type SettlementDetails } from './settlement';
 
 export const approvalActions = ['save_request', 'submit_request', 'approve_request', 'return_request', 'acknowledge_request', 'add_followup', 'set_bill_route', 'issue_receipt'] as const;
@@ -31,7 +32,7 @@ export function normalizeApprovalRequest(body: Record<string, unknown>): Approva
   if (typeof body.requestId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(body.requestId)) throw new Error('Request reference required');
   const text = (value: unknown, max = 1000) => { if (value == null) return ''; if (typeof value !== 'string' || value.length > max) throw new Error('Invalid form details'); return value.trim(); };
   const details: SettlementDetails = {};
-  for (const key of ['insurer', 'contactPerson', 'contactNumber', 'responsibleStaff', 'responsibleStaffId', 'dueDate', 'remarks'] as const) details[key] = text((body.details as SettlementDetails | undefined)?.[key]);
+  for (const key of ['insurer', 'contactPerson', 'contactNumber', 'responsibleStaff', 'responsibleStaffId', 'dueDate', 'remarks', 'employeeId', 'employeeName'] as const) details[key] = text((body.details as SettlementDetails | undefined)?.[key]);
   const entries = body.entries ?? [];
   if (!Array.isArray(entries) || entries.length > 100) throw new Error('Select up to 100 bills');
   const normalized = entries.map((e: ApprovalEntry) => {
@@ -52,9 +53,10 @@ export function normalizeApprovalRequest(body: Record<string, unknown>): Approva
     target: typeof body.target === 'string' ? body.target : undefined, reason: text(body.reason), followup };
 }
 export function validateApproval(s: Settlement, bills: DeskBill[], payments: Snapshot['payments']) {
-  if (!s.details.contactPerson || !s.details.contactNumber || !s.details.responsibleStaffId || !s.details.dueDate || !validDate(s.details.dueDate) || s.details.dueDate < indiaDate()) throw new Error('Contact, responsible staff and a current or future due date are required');
+  if (!s.details.contactPerson || !s.details.contactNumber || !s.details.responsibleStaffId || !s.details.dueDate || !validDate(s.details.dueDate) || s.details.dueDate < indiaDate()) throw new Error('Contact, advisor following up and a current or future due date are required');
   if (!/^\+?[0-9 ()-]{7,40}$/.test(s.details.contactNumber)) throw new Error('Enter a valid contact number');
   if (s.kind === 'credit' && !s.details.remarks?.trim()) throw new Error('Credit reason required');
+  if (s.kind === 'credit' && employeeProblem(s.details)) throw new Error(employeeProblem(s.details));
   if (s.kind === 'insurance' && !s.details.insurer) throw new Error('Insurer name required');
   if (!bills.length || s.proposal?.length !== bills.length) throw new Error('Select bills for this request');
   for (const b of bills) {
@@ -94,12 +96,12 @@ export function demoApproval(snapshot: Snapshot, actor: Staff, r: ApprovalReques
         next.audit.unshift({ id: crypto.randomUUID(), bill_id: b.id, actor_id: actor.id, action: 'removed_from_request', created_at: now, detail: { settlementId: s?.id } });
       }
       bills = chosen as DeskBill[];
-      s = { id: r.settlementId || r.requestId, number: s?.number || Math.max(0, ...next.bills.map(b => b.settlement?.number || 0)) + 1, kind: r.kind!, details: r.details, revoked: false,
+      s = { id: r.settlementId || r.requestId, number: s?.number || Math.max(0, ...next.bills.map(b => b.settlement?.number || 0)) + 1, kind: r.kind!, details: r.kind === 'credit' ? { ...r.details, ...demoResponsible(r.details) } : r.details, revoked: false,
         created_at: s?.created_at || now, recorded_by: actor.id, advisor_name: actor.full_name, state: 'draft', revision: (s?.revision || 0) + 1, proposal: r.entries, followups: s?.followups || [] };
     } else if (r.action === 'approve_request') {
       if (actor.role !== 'team_leader' || approvalState(s!) !== 'pending') throw new Error('Pending request and Team Leader required');
       if (r.kind !== s!.kind || r.entries.length !== bills.length || r.entries.some(e => !bills.some(b => b.id === e.billId))) throw new Error('Request bill selection is locked');
-      s!.details = { ...r.details, responsibleStaff: next.staff.find(p => p.id === r.details.responsibleStaffId)?.full_name }; s!.proposal = r.entries;
+      s!.details = { ...r.details, responsibleStaff: next.staff.find(p => p.id === r.details.responsibleStaffId)?.full_name, ...(s!.kind === 'credit' ? demoResponsible(r.details, s!.details) : {}) }; s!.proposal = r.entries;
       validateApproval(s!, bills, next.payments);
       s!.state = 'approved'; s!.approved_name = actor.full_name; s!.approved_by = actor.id; s!.approved_at = now;
       s!.approved_snapshot = { details: structuredClone(s!.details), entries: structuredClone(r.entries), bills: bills.map(b => ({ id: b.id, customer_name: b.customer_name, invoice_reference: b.invoice_reference, amount_paise: b.amount_paise })) };
@@ -125,7 +127,7 @@ export function demoApproval(snapshot: Snapshot, actor: Staff, r: ApprovalReques
     if (s) {
       if (r.action !== 'save_request') s.revision = (s.revision || 0) + 1;
       const responsible = next.staff.find(p => p.id === s!.details.responsibleStaffId && isUploaderRole(p.role) && p.active);
-      if (['save_request', 'approve_request'].includes(r.action)) { if (!responsible) throw new Error('Choose an active responsible advisor'); s.details.responsibleStaff = responsible.full_name; }
+      if (['save_request', 'approve_request'].includes(r.action)) { if (!responsible) throw new Error('Choose an active advisor to follow up'); s.details.responsibleStaff = responsible.full_name; }
       for (const b of bills) { b.settlement = structuredClone(s); b.payment_route = s.kind; }
     }
   }

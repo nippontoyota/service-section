@@ -48,7 +48,7 @@ test('team leader can only issue a receipt once every bill in the case is fully 
  let data=fixtureSnapshot(); data.payments=[]; data.bills=[{...data.bills[0],approval_status:'pending',approved_by:null,approved_at:null,settlement:undefined}];
  const advisor=data.staff.find(p=>p.role==='service_advisor')!, tl=data.staff.find(p=>p.role==='team_leader')!, cashier=data.staff.find(p=>p.role==='cashier')!;
  const id=data.bills[0].id, amount=data.bills[0].amount_paise!;
- const details={contactPerson:'Customer',contactNumber:'+919876543210',responsibleStaffId:advisor.id,dueDate:'2099-12-01',remarks:'Needs parts'};
+ const details={contactPerson:'Customer',contactNumber:'+919876543210',responsibleStaffId:advisor.id,dueDate:'2099-12-01',remarks:'Needs parts',employeeId:'101'};
  const act=(actor: typeof advisor, action: string, extra: Record<string, unknown>={})=>{
   const s=data.bills[0].settlement;
   const request=normalizeApprovalRequest({action,requestId:crypto.randomUUID(),settlementId:s?.id,revision:s?.revision,...extra});
@@ -78,7 +78,7 @@ test('accessories and counter sale staff get the same draft-request parity as se
   const actor = data.staff.find(p => p.role === role)!;
   const bill = { ...data.bills[1], uploaded_by: actor.id, approval_status: 'pending' as const, approved_by: null, approved_at: null, settlement: undefined, settlement_id: undefined };
   const local = { ...data, payments: [], bills: [bill] };
-  const details = { contactPerson: 'Customer', contactNumber: '+919876543210', responsibleStaffId: actor.id, dueDate: '2099-12-01', remarks: 'Store credit pending pickup' };
+  const details = { contactPerson: 'Customer', contactNumber: '+919876543210', responsibleStaffId: actor.id, dueDate: '2099-12-01', remarks: 'Store credit pending pickup', employeeId: '101' };
   const entries = [{ billId: bill.id, creditPaise: bill.amount_paise! }];
   const saved = demoApproval(local, actor, normalizeApprovalRequest({ action: 'save_request', requestId: crypto.randomUUID(), kind: 'credit', details, entries }));
   assert.equal(saved.bills[0].settlement!.kind, 'credit');
@@ -102,4 +102,20 @@ test('approved PDF isolates invoice pages and adds a stamp without covering invo
  assert.equal(doc.getPageCount(),1);assert.equal(doc.getPages()[0].getHeight(),792);
  assert.equal((await PDFDocument.load(original)).getPageCount(),3);
  await assert.rejects(approvedPdf(original,0,1,{name:'TL',at:new Date().toISOString(),number:1,revoked:false}),/page range/);
+});
+
+test('credit names the employee who answers for the money; insurance does not', () => {
+  const data = fixtureSnapshot(); data.payments = [];
+  const actor = data.staff.find(p => p.role === 'service_advisor')!, tl = data.staff.find(p => p.role === 'team_leader')!;
+  data.bills = [{ ...data.bills[0], uploaded_by: actor.id, approval_status: 'pending', approved_by: null, approved_at: null, settlement: undefined }];
+  const id = data.bills[0].id, base = { insurer: 'X', contactPerson: 'Customer', contactNumber: '+919876543210', responsibleStaffId: actor.id, dueDate: '2099-12-01', remarks: 'ok' };
+  const run = (who: typeof actor, from: typeof data, action: string, extra = {}, kind = 'credit') => demoApproval(from, who, normalizeApprovalRequest({ action, requestId: crypto.randomUUID(), kind,
+    settlementId: from.bills[0].settlement?.id, revision: from.bills[0].settlement?.revision, entries: [kind === 'credit' ? { billId: id, creditPaise: 100 } : { billId: id, insurerPaise: 100 }], details: { ...base, ...extra } }));
+  const send = (extra: object, kind?: string) => run(actor, run(actor, data, 'save_request', extra, kind), 'submit_request', extra, kind).bills[0].settlement!.details;
+  assert.throws(() => send({}), /Nippon employee ID/); assert.throws(() => send({ employeeId: '1700140', employeeName: 'A' }), /login number/); assert.throws(() => send({ employeeId: '999' }), /not on the list/);
+  assert.equal(send({ employeeId: 'imr 101', employeeName: 'Forged' }).employeeName, 'Demo Trainee');
+  const typed = send({ employeeId: '999', employeeName: 'New Joiner', employeeListed: true }); assert.equal(typed.employeeListed, false); assert.equal(typed.employeeName, 'New Joiner');
+  assert.equal(send({ employeeId: '101' }, 'insurance').employeeListed, undefined);
+  const sent = run(actor, run(actor, data, 'save_request', { employeeId: '101' }), 'submit_request');
+  assert.equal(run(tl, sent, 'approve_request', { employeeId: '101' }).bills[0].settlement!.details.employeeName, 'Demo Manager');
 });

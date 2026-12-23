@@ -2,6 +2,7 @@
 import { useRef, useState } from 'react';
 import { balance, canApprove, collected, customerKey, indiaDate, isCancelled, isUploaderRole, money, type DeskBill, type Snapshot, type Staff } from '@/lib/desk';
 import { approvalState, arrangementApproved, settlementFullyPaid, type ApprovalEntry } from '@/lib/approval';
+import { employeeKey, employeeProblem, findDemoEmployee, looksLikeLogin, type Employee } from '@/lib/employees';
 import { payerBalance, rupees, vehicleKey, type SettlementDetails } from '@/lib/settlement';
 
 type Submit = (body: { action: string; [key: string]: unknown }) => Promise<boolean | undefined>;
@@ -33,6 +34,32 @@ export function ApprovalPanel({ bill, snapshot, actor, busy, onSubmit, demo = fa
   // Liability Letter mode is a pure data-entry calculator: it only ever writes into the
   // existing `amounts`/"Customer pays" state above, never a separate field — the underlying
   // insurerPaise = total - customerPays math and defaults are unchanged, confirmed with the branch.
+  // Whether the ID is on the company list is only a preview here; the server decides again on saving.
+  const [employeeCheck, setEmployeeCheck] = useState<'' | 'checking' | 'failed'>('');
+  const lookup = useRef<{ timer?: ReturnType<typeof setTimeout>; id: string }>({ id: '' });
+  const typedEmployee = employeeKey(details.employeeId);
+  const askEmployeeName = Boolean(typedEmployee) && !details.employeeListed && employeeCheck !== 'checking' && !looksLikeLogin(typedEmployee);
+  function changeEmployee(value: string) {
+    const id = employeeKey(value);
+    if (id === typedEmployee) return change('employeeId', value);
+    clearTimeout(lookup.current.timer); lookup.current.id = id;
+    setDetails(d => ({ ...d, employeeId: value, employeeName: '', employeeDepartment: '', employeeBranch: '', employeeListed: false }));
+    setEmployeeCheck(id ? 'checking' : '');
+    if (id) lookup.current.timer = setTimeout(async () => {
+      let found: Employee | null = null, failed = false;
+      try {
+        if (demo) found = findDemoEmployee(id);
+        else {
+          const response = await fetch('/api/desk', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'find_employee', employeeId: id }) });
+          if (!response.ok) throw new Error();
+          found = (await response.json()).employee;
+        }
+      } catch { failed = true; }
+      if (lookup.current.id !== id) return;
+      setEmployeeCheck(failed ? 'failed' : '');
+      if (found) setDetails(d => ({ ...d, employeeName: found.name, employeeDepartment: found.department, employeeBranch: found.branch, employeeListed: true }));
+    }, 400);
+  }
   const [liabilityMode, setLiabilityMode] = useState<Record<string, boolean>>({});
   const [approvedAmount, setApprovedAmount] = useState<Record<string, string>>({});
   const liabilityNote = (b: DeskBill, approvedPaise: number) => `insurer approved ${money(approvedPaise)} of ${money(b.amount_paise)} (difference ${money(Math.max(0, (b.amount_paise || 0) - approvedPaise))}).`;
@@ -52,6 +79,11 @@ export function ApprovalPanel({ bill, snapshot, actor, busy, onSubmit, demo = fa
     setError('');
     try {
       const editing = ['save_request', 'approve_request'].includes(action);
+      if (editing && kind === 'credit') {
+        if (employeeCheck === 'checking') throw new Error('Checking the employee ID. Try again in a moment.');
+        const problem = employeeProblem(details);
+        if (problem) throw new Error(problem + (actor.role === 'team_leader' && !editingTerms ? '. Choose Edit to add it, or reject the request.' : '.'));
+      }
       const entries: ApprovalEntry[] = editing ? related.filter(b => selected.includes(b.id)).map(b => {
         const amount = rupees(amountFor(b));
         if (amount > (b.amount_paise || 0)) throw new Error('Requested amount must fit invoice total');
@@ -79,7 +111,17 @@ export function ApprovalPanel({ bill, snapshot, actor, busy, onSubmit, demo = fa
           {kind === 'insurance' && <label>Insurer<input maxLength={200} value={details.insurer || ''} disabled={busy} onChange={e => change('insurer', e.target.value)}/></label>}
           <label>{kind === 'insurance' ? 'Insurer contact person' : 'Customer contact person'}<input maxLength={200} value={details.contactPerson || ''} disabled={busy} onChange={e => change('contactPerson', e.target.value)}/></label>
           <label>Contact number<input type="tel" maxLength={40} value={details.contactNumber || ''} disabled={busy} onChange={e => change('contactNumber', e.target.value)} placeholder="Required before submission"/></label>
-          <label>Responsible staff<select value={details.responsibleStaffId || ''} disabled={busy} onChange={e => change('responsibleStaffId', e.target.value)}><option value="">Select staff</option>{snapshot.staff.filter(p => p.active && isUploaderRole(p.role)).map(p => <option key={p.id} value={p.id}>{p.full_name}</option>)}</select></label>
+          {kind === 'credit' && <div className="sd-employee">
+            <label>Nippon employee ID of the person responsible for the money<input required maxLength={20} autoComplete="off" autoCapitalize="characters" spellCheck={false} value={details.employeeId || ''} disabled={busy} onChange={e => changeEmployee(e.target.value)} placeholder="Short ID, for example 1234 or IMR12"/></label>
+            <div aria-live="polite">
+              {employeeCheck === 'checking' && <small>Checking the employee list…</small>}
+              {details.employeeListed && <p className="sd-employee-found"><strong>{details.employeeName}</strong><small>{[details.employeeDepartment, details.employeeBranch].filter(Boolean).join(' · ')}</small></p>}
+              {employeeCheck !== 'checking' && !details.employeeListed && looksLikeLogin(typedEmployee) && <small className="sd-warning">That looks like a BillDesk login number. Enter the short Nippon employee ID instead.</small>}
+              {askEmployeeName && <small className="sd-warning">{employeeCheck === 'failed' ? 'The employee list could not be checked. Enter the name as well.' : 'Not in employee list. Check the ID, or enter the name and the Team Leader will verify it.'}</small>}
+            </div>
+            {askEmployeeName && <label>Full name of this employee<input required maxLength={100} value={details.employeeName || ''} disabled={busy} onChange={e => change('employeeName', e.target.value)}/></label>}
+          </div>}
+          <label>Advisor following up<select value={details.responsibleStaffId || ''} disabled={busy} onChange={e => change('responsibleStaffId', e.target.value)}><option value="">Select staff</option>{snapshot.staff.filter(p => p.active && isUploaderRole(p.role)).map(p => <option key={p.id} value={p.id}>{p.full_name}</option>)}</select></label>
           <label>{kind === 'insurance' ? 'Expected insurer payment date' : 'Credit due date'}<input type="date" min={indiaDate()} value={details.dueDate || ''} disabled={busy} onChange={e => change('dueDate', e.target.value)}/></label>
         </div>
         <div className="sd-allocations">{related.map(b => <div className="sd-approval-invoice" key={b.id}><label><input type="checkbox" checked={selected.includes(b.id)} disabled={busy || Boolean(s && !s.revoked && !isUploaderRole(actor.role))} onChange={e => setSelected(v => e.target.checked ? [...v, b.id] : v.filter(id => id !== b.id))}/>{b.invoice_reference} · {money(b.amount_paise)}<small>{b.invoice_date} · Job {b.job_card_reference || '—'} · {b.vehicle_no_display}</small></label>
@@ -107,7 +149,8 @@ export function ApprovalPanel({ bill, snapshot, actor, busy, onSubmit, demo = fa
       </>
       <button className="sd-primary sd-no-print" disabled={busy || !selected.length}>{actor.role === 'team_leader' ? 'Approve final terms' : 'Save request draft'}</button>
     </form> : s && <>
-      <dl className="sd-form-details">{[['Insurer', s.details.insurer], ['Contact person', s.details.contactPerson], ['Contact number', s.details.contactNumber], ['Responsible staff', s.details.responsibleStaff], ['Due date', s.details.dueDate], ['Remarks', s.details.remarks]].filter(([, value]) => value).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+      {s.details.employeeId && <div className="sd-employee-summary"><span>Responsible for the money</span><strong>{s.details.employeeName}</strong><small>Employee ID {s.details.employeeId}{[s.details.employeeDepartment, s.details.employeeBranch].filter(Boolean).map(v => ' · ' + v).join('')}</small>{!s.details.employeeListed && <p className="sd-warning">Not in employee list, please check</p>}</div>}
+      <dl className="sd-form-details">{[['Insurer', s.details.insurer], ['Contact person', s.details.contactPerson], ['Contact number', s.details.contactNumber], ['Advisor following up', s.details.responsibleStaff], ['Due date', s.details.dueDate], ['Remarks', s.details.remarks]].filter(([, value]) => value).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
       <div className="sd-request-amounts">{related.map(b => <article key={b.id}><div><strong>{b.invoice_reference}</strong><small>{b.job_card_reference || '—'} · {b.invoice_date}</small></div><div><small>Bill total</small><strong>{money(b.amount_paise)}</strong></div><div><small>{s.kind === 'insurance' ? 'Customer pays' : 'Credit allowed'}</small><strong>{money(s.kind === 'insurance' ? (b.amount_paise || 0) - (s.proposal?.find(e => e.billId === b.id)?.insurerPaise ?? (b.amount_paise || 0) - (b.customer_share_paise || 0)) : s.proposal?.find(e => e.billId === b.id)?.creditPaise ?? b.credit_limit_paise ?? 0)}</strong></div>{related.length > 1 && onViewBill && <button aria-label={`View bill ${b.invoice_reference}`} onClick={() => onViewBill(b)}>View bill</button>}</article>)}</div>
     </>}
     {isUploaderRole(actor.role) && s && ['draft', 'returned'].includes(state!) && related.every(b => b.uploads?.confirmed_at) && <button disabled={busy} className="sd-primary sd-no-print" onClick={() => void send('submit_request')}>Submit saved draft to TL</button>}
@@ -154,7 +197,7 @@ export function TeamLeaderWorkspace({ snapshot, onSelect, onViewBill }: { snapsh
   const isIn = (b: DeskBill, view: string) => view === 'pending' || view === 'returned' ? approvalState(b.settlement!) === view : view === 'settled' ? arrangementApproved(b.settlement) && outstanding(b) === 0 : view === 'overdue' ? arrangementApproved(b.settlement) && outstanding(b) > 0 && Boolean(b.settlement!.details.dueDate && b.settlement!.details.dueDate < indiaDate()) : arrangementApproved(b.settlement) && outstanding(b) > 0;
   const rows = cases.filter(b => isIn(b, tab) && (!kind || b.settlement!.kind === kind) && (!advisor || b.settlement!.details.responsibleStaffId === advisor || (!b.settlement!.details.responsibleStaffId && b.uploaded_by === advisor)) && (!due || (b.settlement!.details.dueDate || '9999') <= due) && billsFor(b).some(x => [x.customer_name, x.vehicle_no_display, x.invoice_reference, x.customer_reference, b.settlement!.details.insurer].some(v => v?.toLowerCase().includes(query.toLowerCase()))));
   return <section className="sd-panel sd-tl-workspace"><h2>Approvals and payment follow-up</h2><div className="sd-tl-tabs" role="group" aria-label="Request views">{[['pending', 'Pending approval'], ['returned', 'Returned'], ['outstanding', 'Outstanding'], ['overdue', 'Overdue'], ['settled', 'Settled']].map(([value, label]) => <button key={value} aria-pressed={tab === value} onClick={() => setTab(value)}>{label}<strong>{cases.filter(b => isIn(b, value)).length}</strong></button>)}</div>
-    <label className="sd-tl-search">Search<input value={query} onChange={e => setQuery(e.target.value)} placeholder="Customer, vehicle, invoice or insurer"/></label><details className="sd-disclosure"><summary>Filters</summary><div className="sd-filters"><label>Type<select value={kind} onChange={e => setKind(e.target.value)}><option value="">All types</option><option value="insurance">Insurance</option><option value="credit">Credit</option></select></label><label>Responsible staff<select value={advisor} onChange={e => setAdvisor(e.target.value)}><option value="">All staff</option>{snapshot.staff.filter(p => isUploaderRole(p.role)).map(p => <option key={p.id} value={p.id}>{p.full_name}</option>)}</select></label><label>Due by<input type="date" value={due} onChange={e => setDue(e.target.value)}/></label></div></details>
+    <label className="sd-tl-search">Search<input value={query} onChange={e => setQuery(e.target.value)} placeholder="Customer, vehicle, invoice or insurer"/></label><details className="sd-disclosure"><summary>Filters</summary><div className="sd-filters"><label>Type<select value={kind} onChange={e => setKind(e.target.value)}><option value="">All types</option><option value="insurance">Insurance</option><option value="credit">Credit</option></select></label><label>Advisor following up<select value={advisor} onChange={e => setAdvisor(e.target.value)}><option value="">All staff</option>{snapshot.staff.filter(p => isUploaderRole(p.role)).map(p => <option key={p.id} value={p.id}>{p.full_name}</option>)}</select></label><label>Due by<input type="date" value={due} onChange={e => setDue(e.target.value)}/></label></div></details>
     <div className="sd-tl-cases">{rows.map(b => { const s = b.settlement!, group = billsFor(b), last = s.followups?.at(-1); return <article className="sd-tl-case" key={s.id}>
       <div className="sd-tl-case-main"><button className="sd-invoice" onClick={() => onSelect(b.id)}>{s.kind === 'credit' ? 'Credit' : 'Insurance'} · {String(s.number).padStart(5, '0')}</button>{s.receipt_number && <small>Receipt {String(s.receipt_number).padStart(5, '0')}</small>}<h3>{b.customer_name}</h3><p>{b.vehicle_no_display} · {s.details.responsibleStaff || s.advisor_name}</p><small>{group.map(x => x.invoice_reference).join(', ')}</small></div>
       <div className="sd-tl-case-status"><strong>{money(outstanding(b))} outstanding</strong><small>Due {s.details.dueDate || 'not set'}</small>{last?.nextDate && <small>Follow-up {last.nextDate}</small>}</div>

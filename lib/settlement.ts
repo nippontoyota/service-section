@@ -3,6 +3,8 @@ import { balance, collected, customerKey, indiaDate, isCancelled, isPaid, isSupp
 
 export type SettlementDetails = {
   insurer?: string; contactPerson?: string; contactNumber?: string; responsibleStaff?: string; responsibleStaffId?: string;
+  // The Nippon employee who answers for a credit. Listed = the server found the ID on the company list.
+  employeeId?: string; employeeName?: string; employeeDepartment?: string; employeeBranch?: string; employeeListed?: boolean;
   approvedBy?: string; approvedOn?: string; dueDate?: string; remarks?: string;
   followup1?: string; followup2?: string;
 };

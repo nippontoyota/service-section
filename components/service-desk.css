@@ -420,6 +420,8 @@
 .sd-credit-sheet,.sd-insurance-sheet{margin-top:28px}
 .sd-credit-sheet header,.sd-insurance-sheet header{display:flex;justify-content:space-between;align-items:baseline;gap:16px;flex-wrap:wrap}
 .sd-credit-sheet header h3,.sd-insurance-sheet header h3{font-size:20px;letter-spacing:.03em}
+.sd-employee{grid-column:1/-1;display:grid;gap:8px}.sd-employee p,.sd-employee small{margin:0}.sd-employee .sd-warning{display:block;color:#805515}.sd-employee-found{display:grid;gap:2px;padding:10px 12px;border:1px solid #b9dcc8;border-radius:8px;background:#f4fbf7;color:#145c40}
+.sd-employee-summary{display:grid;gap:3px;margin:14px 0;padding:12px 14px;border:1px solid #d9dfe7;border-radius:8px;overflow-wrap:anywhere;break-inside:avoid}.sd-employee-summary>span{font-size:12px;color:#634852}.sd-employee-summary>strong{font-size:17px}.sd-employee-summary>p{margin:6px 0 0}
 .sd-form-details{margin:18px 0}.sd-form-details dt{font-size:12px;color:#634852}.sd-form-details dd{margin:4px 0 0;font-weight:600;overflow-wrap:anywhere}
 .sd-credit-sheet table,.sd-insurance-sheet table{width:100%;border-collapse:collapse;background:transparent;margin:12px 0 20px}
 .sd-credit-sheet th,.sd-credit-sheet td,.sd-insurance-sheet th,.sd-insurance-sheet td{padding:10px 8px;border:1px solid #ba8e9d;text-align:left;font-size:12px;white-space:normal}

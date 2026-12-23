@@ -32,6 +32,12 @@ export async function POST(request: Request) {
       const payload = normalizeApprovalRequest(body);
       const { error } = await service.rpc("app_approval_action", { staff: user.id, request_id: payload.requestId, payload });
       if (error) throw new Error(error.code === "PGRST202" ? "Apply the Team Leader migration before using this workflow." : error.message);
+    } else if (body.action === "find_employee") {
+      if (!isUploaderRole(profile.role) && profile.role !== "team_leader") throw new Error("Advisor or Team Leader role required");
+      if (typeof body.employeeId !== "string" || body.employeeId.length > 40) throw new Error("Employee ID required");
+      const { data, error } = await service.rpc("app_find_employee", { staff: user.id, employee_id: body.employeeId });
+      if (error) throw new Error("The employee list could not be checked");
+      return json({ employee: data ?? null });
     } else if (["collect_batch", "arrange", "update_settlement", "revoke_settlement"].includes(body.action)) {
       const payload = normalizeSettlementRequest(body);
       const { error } = await service.rpc("app_settle_bills", { staff: user.id, request_id: payload.requestId, payload });

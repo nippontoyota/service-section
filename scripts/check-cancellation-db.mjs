@@ -49,7 +49,8 @@ const collect = (bills, who = "cashier", payer = "customer") => db.query("select
 const issue = async b => { const id = randomUUID(), hash = createHash("sha256").update(id).digest("hex"); return { hash, ...(await one("select app_issue_gate_pass($1,$2,'+919876543210',$3,$4,'[]') r", [staff.cashier, b.id, id, hash])).r }; };
 const check = async (pass, exit = false) => (await one("select app_check_gate_pass($1,$2,$3) r", [staff.guard, pass.hash, exit])).r;
 const request = (who, payload) => db.query("select app_approval_action($1,$2,$3)", [staff[who], randomUUID(), JSON.stringify(payload)]);
-const details = { contactPerson: "A", contactNumber: "9876543210", dueDate: "2099-01-01", remarks: "ok" };
+const details = { contactPerson: "A", contactNumber: "9876543210", dueDate: "2099-01-01", remarks: "ok", employeeId: "159" };
+await db.query("insert into employees(id,name,department,branch) values('159','Listed Person','Service','Pala'),('10','Plain Ten','Sales','Pala'),('IMR10','Imr Ten','Sales','Kottayam')");
 const credit = async (bills, extra = {}) => request(bills[0].by, { action: "save_request", kind: "credit", details: { ...details, responsibleStaffId: staff[bills[0].by] }, entries: bills.map(b => ({ billId: b.id, creditPaise: b.amount })), ...extra });
 const caseOf = async b => one("select s.* from settlement_cases s join bills b on b.settlement_id=s.id where b.id=$1", [b.id]);
 const step = async (who, action, b, extra = {}) => { const s = await caseOf(b); return request(who, { action, settlementId: s.id, revision: s.revision, ...extra }); };
@@ -213,6 +214,44 @@ await check_("other cars, other branches, counter sales and bills with neither n
   const sale = await submit("cs", { customer: "FLEET", vehicle: "", amount: 8000 }); await collect([sale]); const salePass = await issue(sale); assert.equal(salePass.vehicle, ""); assert.deepEqual(salePass.documents.map(d => d.billId), [sale.id]);
   const neither = await submit("sa", { vehicle: "" }); await collect([neither]); await assert.rejects(issue(neither), /no vehicle number and no chassis number/);
   await assert.rejects(issue(far), /from your branch/);
+});
+await check_("credit needs the employee responsible for the money, and the server decides who that is", async () => {
+  const edit = (who, b, action, extra) => step(who, action, b, { kind: "credit", details: { ...details, responsibleStaffId: staff.sa, ...extra }, entries: [{ billId: b.id, creditPaise: b.amount }] });
+  const saved = async b => (await caseOf(b)).details;
+  const b = await draft("sa"); await credit([b], { details: { ...details, responsibleStaffId: staff.sa, employeeId: "" } });
+  await assert.rejects(confirm(b), /Nippon employee ID of the person responsible/);
+  await edit("sa", b, "save_request", { employeeId: "1700140", employeeName: "Someone" }); await assert.rejects(confirm(b), /login number/);
+  await edit("sa", b, "save_request", { employeeId: "9999" }); await assert.rejects(confirm(b), /not on the list/);
+  await edit("sa", b, "save_request", { employeeId: " imr-10 ", employeeName: "Forged", employeeListed: true });
+  assert.deepEqual([(await saved(b)).employeeId, (await saved(b)).employeeName, (await saved(b)).employeeBranch], ["IMR10", "Imr Ten", "Kottayam"], "IMR10 is not 10, and the name comes from the list");
+  await edit("sa", b, "save_request", { employeeId: "9999", employeeName: " New Joiner ", employeeListed: true });
+  assert.deepEqual([(await saved(b)).employeeName, (await saved(b)).employeeListed], ["New Joiner", false], "a browser cannot claim an ID is listed");
+  await confirm(b); assert.equal((await caseOf(b)).state, "pending");
+  assert.equal((await snapshot("tl")).bills.find(x => x.id === b.id).settlement.details.employeeName, "New Joiner", "the Team Leader sees it");
+  await assert.rejects(edit("tl", b, "approve_request", { employeeId: "" }), /Nippon employee ID/);
+  await edit("tl", b, "approve_request", { employeeId: "159" });
+  const done = await caseOf(b); assert.equal(done.state, "approved"); assert.equal(done.details.employeeName, "Listed Person"); assert.equal(done.approved_snapshot.details.employeeId, "159");
+});
+await check_("the person stays as sent when the list changes, and insurance needs no employee", async () => {
+  const b = await draft("sa"); await credit([b]); await confirm(b);
+  await db.query("update employees set name='Renamed' where id='159'");
+  await step("tl", "approve_request", b, { kind: "credit", details: { ...details, responsibleStaffId: staff.sa }, entries: [{ billId: b.id, creditPaise: b.amount }] });
+  assert.equal((await caseOf(b)).details.employeeName, "Listed Person"); await db.query("update employees set name='Listed Person' where id='159'");
+  const i = await draft("sa"); await request("sa", { action: "save_request", kind: "insurance", details: { ...details, employeeId: "159", insurer: "X", responsibleStaffId: staff.sa }, entries: [{ billId: i.id, insurerPaise: 1000 }] }); await confirm(i);
+  assert.equal((await caseOf(i)).state, "pending"); assert.equal((await caseOf(i)).details.employeeId, undefined);
+});
+await check_("a request sent before this change can be completed by the Team Leader", async () => {
+  const b = await draft("sa"); await credit([b]); await confirm(b);
+  await db.query("update settlement_cases set details=details-'employeeId'-'employeeName'-'employeeListed'-'employeeBranch'-'employeeDepartment' where id=$1", [(await caseOf(b)).id]);
+  const approve = extra => step("tl", "approve_request", b, { kind: "credit", details: { ...details, responsibleStaffId: staff.sa, ...extra }, entries: [{ billId: b.id, creditPaise: b.amount }] });
+  await assert.rejects(approve({ employeeId: undefined }), /Nippon employee ID/); await approve({}); assert.equal((await caseOf(b)).details.employeeName, "Listed Person");
+});
+await check_("one employee at a time, only for advisors and Team Leaders", async () => {
+  const find = async (who, id) => (await one("select app_find_employee($1,$2) r", [staff[who], id])).r;
+  assert.deepEqual(await find("sa", "159"), { id: "159", name: "Listed Person", department: "Service", branch: "Pala" });
+  assert.equal(await find("tl", "404"), null); assert.equal(await find("acc1", ""), null);
+  for (const who of ["cashier", "guard", "accounts"]) await assert.rejects(find(who, "159"), /Advisor or Team Leader/);
+  for (const role of ["anon", "authenticated"]) { await db.exec("set role " + role); try { await assert.rejects(db.query("select * from employees"), /permission denied/); } finally { await db.exec("reset role"); } }
 });
 await check_("no function in the schema is open to the public API key", async () => {
   const open = (await db.query(`select p.oid::regprocedure::text f from pg_proc p where p.pronamespace='public'::regnamespace
