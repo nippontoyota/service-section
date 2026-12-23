@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Brand } from "./desk-brand";
 import type QrScanner from "qr-scanner";
-import { gateCodeFromLink, type GatePass } from "@/lib/gate-pass";
+import { gateCodeFromLink, isChassis, type GatePass } from "@/lib/gate-pass";
 import { normalizeVehicle, entryPurposes, purposeLabel, type EntryPurpose, type GateEntry } from "@/lib/gate-entries";
 import { requestJson, RequestTimeoutError } from "@/lib/operation";
 import { OperationDialog, OperationStatus, useOperation } from "./operation-feedback";
@@ -142,8 +142,8 @@ export function SecurityWorkspace({ origin, code }: { origin: string; code?: str
    {!pass && !error && <p role="status">Verifying…</p>}
    {pass && <div aria-live="polite">
     <p className={"gate-result " + (pass.status === "Valid" || confirmed ? "gate-valid" : "")}>{confirmed ? "Exit confirmed" : pass.status}</p>
-    {pass.customerName && <><h2 className="gate-registration">{pass.vehicle || pass.customerName}</h2>{pass.vehicle ? <p>{pass.customerName}</p> : <p>Counter sale · no vehicle recorded</p>}<dl><dt>Pass number</dt><dd>GP-{String(pass.number || "").padStart(6, "0")}</dd><dt>Issued by</dt><dd>{pass.issuedBy || pass.issuer}</dd>{pass.exitAt && <><dt>Exit recorded</dt><dd>{new Date(pass.exitAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}</dd></>}</dl></>}
-    {pass.status === "Valid" && !busy && <><p>{pass.vehicle ? "Compare this registration with the physical vehicle before confirming." : "No vehicle registration recorded for this pass — confirm the customer before allowing exit."}</p><button className="sd-primary" onClick={() => void check(true)}>Confirm exit</button></>}
+    {pass.customerName && <>{isChassis(pass) && <p>No number plate · chassis number</p>}<h2 className="gate-registration">{pass.vehicle || pass.customerName}</h2>{pass.vehicle ? <p>{pass.customerName}</p> : <p>Counter sale · no vehicle recorded</p>}<dl><dt>Pass number</dt><dd>GP-{String(pass.number || "").padStart(6, "0")}</dd><dt>Issued by</dt><dd>{pass.issuedBy || pass.issuer}</dd>{pass.exitAt && <><dt>Exit recorded</dt><dd>{new Date(pass.exitAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}</dd></>}</dl></>}
+    {pass.status === "Valid" && !busy && <><p>{isChassis(pass) ? "This vehicle has no number plate yet. Compare this chassis number with the one on the vehicle before confirming." : pass.vehicle ? "Compare this registration with the physical vehicle before confirming." : "No vehicle registration recorded for this pass — confirm the customer before allowing exit."}</p><button className="sd-primary" onClick={() => void check(true)}>Confirm exit</button></>}
    </div>}
    {!confirmed && <button disabled={busy} className="sd-secondary" onClick={() => void check()}>{busy ? "Checking…" : "Retry verification"}</button>}
    <a className="gate-next" href="/security">Scan next vehicle</a>

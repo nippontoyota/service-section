@@ -20,6 +20,13 @@ test("today uses submission date, search spans all dates and repeated tokens sta
  data.bills[2].vehicle_no_display = data.bills[0].vehicle_no_display.replaceAll(" ", "");
  assert.equal(sameVehicleBills(data.bills[0], data.bills).length, 2);
  data.bills[0].vehicle_no_display = data.bills[2].vehicle_no_display = "";
+ assert.equal(sameVehicleBills(data.bills[0], data.bills).length, 1, "two new cars without plates are told apart by chassis");
+ data.bills[0].vehicle_no_display = "MV01\nGSJ26"; data.bills[2].vehicle_no_display = "MV01 GSJ26";
+ assert.equal(sameVehicleBills(data.bills[0], data.bills).length, 1, "a job-card series is not a plate");
+ data.bills[0].vehicle_no_display = ""; data.bills[2].vehicle_no_display = "KL 07 AB 1234"; data.bills[2].vin = data.bills[0].vin; data.bills[2].customer_id = "someone-else";
+ assert.equal(sameVehicleBills(data.bills[0], data.bills).length, 2, "one chassis is one car, even under two customer records");
+ assert.equal(sameVehicleBills(data.bills[2], data.bills).length, 2);
+ data.bills[2].customer_id = data.bills[0].customer_id; data.bills[2].vehicle_no_display = data.bills[0].vin = data.bills[2].vin = "";
  assert.equal(sameVehicleBills(data.bills[0], data.bills).length, 2, "same customer's other no-vehicle (counter-sale) bills still group together");
 });
 

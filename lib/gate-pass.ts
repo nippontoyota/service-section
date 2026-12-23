@@ -11,6 +11,8 @@ export type GatePass = {
 function rupees(paise: number) {
  return (paise / 100).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
+// A car with no number plate yet is identified by its chassis number.
+export const isChassis = (pass: GatePass) => Boolean(pass.vehicle) && pass.vehicle === pass.vin;
 export const gatePrivateHeaders = {
  "Cache-Control": "private, no-store, max-age=0",
  "X-Robots-Tag": "noindex, nofollow, noarchive",
@@ -45,7 +47,8 @@ function paymentText(bill: GateBill, payments: Payment[]): { text: string; due: 
   `Balance due: ₹${rupees(due)}${by ? " by " + longDate(by) : ""}`].filter(Boolean).join(" · ") };
 }
 export function gateMessage(pass: GatePass, bills: GateBill[] = [], payments: Payment[] = []) {
- const identifiers = [pass.vin ? "VIN: " + pass.vin : "", pass.customerReference ? "Customer ID: " + pass.customerReference : ""].filter(Boolean).join(" · ");
+ const chassis = isChassis(pass);
+ const identifiers = [pass.vin && !chassis ? "VIN: " + pass.vin : "", pass.customerReference ? "Customer ID: " + pass.customerReference : ""].filter(Boolean).join(" · ");
  let owing = 0, totalDue = 0;
  const jobLines = (pass.documents || []).map(d => {
   const bill = bills.find(b => b.id === d.billId), payment = bill && paymentText(bill, payments);
@@ -54,7 +57,7 @@ export function gateMessage(pass: GatePass, bills: GateBill[] = [], payments: Pa
   return [[`R.O./W.O. No.: ${d.jobNumber || "Not provided"}`, `Date: ${d.jobDate ? longDate(d.jobDate) : "Not provided"}`, amount].filter(Boolean).join(" · "), payment?.text].filter(Boolean).join("\n");
  });
  return [
-  pass.vehicle ? `Hello ${pass.customerName}, your Nippon Bill gate pass for vehicle ${pass.vehicle} is ready.` : `Hello ${pass.customerName}, your Nippon Bill gate pass is ready.`,
+  pass.vehicle ? `Hello ${pass.customerName}, your Nippon Bill gate pass for ${chassis ? "chassis no." : "vehicle"} ${pass.vehicle} is ready.` : `Hello ${pass.customerName}, your Nippon Bill gate pass is ready.`,
   identifiers,
   ...jobLines,
   owing > 1 ? `Total balance due: ₹${rupees(totalDue)}` : "",

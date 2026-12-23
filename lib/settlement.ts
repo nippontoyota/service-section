@@ -16,6 +16,8 @@ export type SettlementRequest = {
   kind?: "insurance" | "credit"; settlementId?: string; details: SettlementDetails;
 };
 export const vehicleKey = (value: string) => value.toUpperCase().replace(/[^A-Z0-9]/g, "");
+// Mirrors gate_plate() in SQL: "MV01 GSJ26" is a branch code and job-card series misread as a plate.
+export const plateKey = (value: string) => vehicleKey(value).replace(/^[A-Z]{2}\d{2}[A-Z]?(GSJ|BPJ|BPE)\d{2}$/, "");
 export const submittedDay = (bill: DeskBill) => bill.uploads?.confirmed_at ? indiaDate(bill.uploads.confirmed_at) : "";
 export function payerCollected(bill: Pick<DeskBill, "id">, payments: Payment[], payer: "customer" | "insurer") {
   return payments.filter(p => p.bill_id === bill.id && !p.is_archived && (p.payer || "customer") === payer).reduce((sum, p) => sum + p.amount_paise, 0);
@@ -43,9 +45,14 @@ export function settlementStatus(bill: DeskBill, payments: Payment[]) {
   if (bill.settlement?.kind === "insurance") return payerBalance(bill, payments) === 0 ? "Insurer outstanding" : "Customer share due";
   return collected(bill, payments) > 0 ? "Part paid" : "In progress";
 }
+// Mirrors gate_bills() in SQL: the customer's bills with this plate, and any bill with the same chassis.
 export function sameVehicleBills(selected: DeskBill, bills: DeskBill[]) {
-  const vehicle = vehicleKey(selected.vehicle_no_display);
-  return bills.filter(b => b.uploads?.confirmed_at && !isCancelled(b) && (b.id === selected.id || (vehicleKey(b.vehicle_no_display) === vehicle && (b.customer_id || customerKey(b)) === (selected.customer_id || customerKey(selected)))))
+  const live = bills.filter(b => b.uploads?.confirmed_at && !isCancelled(b)), chassis = vehicleKey(selected.vin);
+  const plate = plateKey(selected.vehicle_no_display) || (chassis && live.map(b => vehicleKey(b.vin) === chassis ? plateKey(b.vehicle_no_display) : "").find(Boolean)) || "";
+  const samePlate = (b: DeskBill) => (b.customer_id || customerKey(b)) === (selected.customer_id || customerKey(selected))
+    && plateKey(b.vehicle_no_display) === plate && Boolean(plate || (!chassis && !vehicleKey(b.vin)));
+  const cars = new Set([chassis, ...(plate ? live.filter(samePlate).map(b => vehicleKey(b.vin)) : [])].filter(Boolean));
+  return live.filter(b => b.id === selected.id || samePlate(b) || cars.has(vehicleKey(b.vin)))
     .sort((a, b) => (a.invoice_date || "9999").localeCompare(b.invoice_date || "9999") || a.id.localeCompare(b.id));
 }
 export function sameCustomerBills(selected: DeskBill, bills: DeskBill[]) {

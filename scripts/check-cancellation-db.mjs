@@ -31,11 +31,11 @@ await person("oversight", "team_leader", "AAA1", "false");
 for (const [key, role] of [["tlB", "team_leader"], ["bpB", "service_advisor_bp"], ["accB", "accessories"]]) await person(key, role, "BBB1");
 
 let serial = 0;
-async function draft(by, { customer, amount = 100000, vehicle = "KL01AB1234", reference } = {}) {
+async function draft(by, { customer, amount = 100000, vehicle = "KL01AB1234", reference, vin = "" } = {}) {
   const upload = randomUUID(), id = randomUUID(); serial++;
   await db.query("insert into uploads(id,uploaded_by,storage_path,original_filename,status,file_hash) values($1,$2,$1::uuid::text,'t.pdf','review',$3)", [upload, staff[by], createHash("sha256").update(id).digest("hex")]);
-  await db.query(`insert into bills(id,upload_id,uploaded_by,page_from,page_to,connection_key,connection_key_type,customer_reference,customer_name,vehicle_no_display,invoice_reference,invoice_date,amount_paise,payment_route)
-    values($1,$2,$3,1,1,'x','reference',$4,'Test Customer',$5,$6,'2026-12-20',$7,'ordinary')`, [id, upload, staff[by], customer ?? "C" + serial, vehicle, reference ?? "INV-" + serial, amount]);
+  await db.query(`insert into bills(id,upload_id,uploaded_by,page_from,page_to,connection_key,connection_key_type,customer_reference,customer_name,vehicle_no_display,invoice_reference,invoice_date,amount_paise,payment_route,vin)
+    values($1,$2,$3,1,1,'x','reference',$4,'Test Customer',$5,$6,'2026-12-20',$7,'ordinary',$8)`, [id, upload, staff[by], customer === undefined ? "C" + serial : customer, vehicle, reference ?? "INV-" + serial, amount, vin]);
   return { id, upload, by, amount };
 }
 const confirm = (b, { others = { hasOtherBills: false }, replacements = {} } = {}) => db.query("select app_confirm_upload($1,$2,$3,$4,false,$5,$6)",
@@ -182,6 +182,37 @@ await check_("a cancelled bill frees its token, and its canceller's account can 
   const first = await withToken(), second = await withToken(); await confirm(first); await assert.rejects(confirm(second), /already assigned/); await cancel("tl", first); await confirm(second);
   await person("temp", "bp_team_leader", "BBB1"); const b = await submit("bpB"); await cancel("temp", b);
   await db.query("select app_delete_staff($1,$2)", [staff.admin, staff.temp]); const after = await row(b); assert.equal(after.cancelled_by, null); assert.ok(after.cancelled_at);
+});
+const chassis = n => "MBJTESTCAR" + String(n).padStart(7, "0"), refs = r => (r.blockers || []).map(b => b.id).sort();
+await check_("a car with no plate gets one pass by chassis number, for one exit", async () => {
+  const b = await submit("sa", { vehicle: "", vin: chassis(1) }), misread = await submit("acc1", { vehicle: "MV01\nGSJ26", vin: chassis(2) });
+  assert.match((await issue(b)).error, /Payment not cleared/); await collect([b]); await collect([misread]);
+  const pass = await issue(b); assert.equal(pass.status, "Valid"); assert.equal(pass.vehicle, chassis(1)); assert.equal(pass.vin, chassis(1));
+  assert.equal((await issue(misread)).vehicle, chassis(2), "a job-card series is not shown as the plate");
+  assert.equal((await check(pass, true)).confirmed, true); assert.equal((await check(pass)).status, "Already used"); assert.match((await issue(b)).error, /already covered/);
+});
+await check_("one chassis under two customer records: all bills must be cleared, and one pass covers them", async () => {
+  const car = { vehicle: "", vin: chassis(3) }, tax = await submit("acc1", { ...car, customer: "REF3" }), acc = await submit("acc2", { ...car, customer: null });
+  assert.notEqual((await row(tax)).customer_id, (await row(acc)).customer_id);
+  await collect([acc]); assert.deepEqual(refs(await issue(acc)), [tax.id], "the unpaid bill on the same car blocks");
+  await collect([tax]); const first = await issue(acc), again = await issue(tax);
+  assert.equal(first.status, "Valid"); assert.equal(first.documents.length, 2); assert.equal(again.id, first.id, "no second pass for the same car");
+  const late = await submit("sa", { ...car, customer: "REF3" }); assert.equal((await check(first)).status, "Payment not cleared");
+  await collect([late]); const next = await issue(late); assert.equal(next.documents.length, 3); assert.equal((await check(first)).status, "Revoked");
+  assert.equal((await one("select count(*)::int n from gate_passes where status='active' and vin=$1", [chassis(3)])).n, 1);
+  assert.equal((await check(next, true)).confirmed, true); assert.match((await issue(acc)).error, /already covered/);
+});
+await check_("a plate on any bill for the car is used, and its plateless bills still count", async () => {
+  const service = await submit("sa", { customer: "REF4", vehicle: "KL 07 CD 4321", vin: chassis(4) }), acc = await submit("acc1", { customer: null, vehicle: "", vin: chassis(4) });
+  await collect([service]); assert.deepEqual(refs(await issue(service)), [acc.id]); await collect([acc]);
+  const pass = await issue(acc); assert.equal(pass.vehicle, "KL07CD4321"); assert.equal((await issue(service)).id, pass.id);
+});
+await check_("other cars, other branches, counter sales and bills with neither number", async () => {
+  const one_ = await submit("sa", { customer: "FLEET", vehicle: "", vin: chassis(5) }), other = await submit("sa", { customer: "FLEET", vehicle: "", vin: chassis(6), amount: 7000 }), far = await submit("accB", { customer: "FLEET", vehicle: "", vin: chassis(5) });
+  await collect([one_]); const pass = await issue(one_); assert.equal(pass.status, "Valid"); assert.deepEqual(pass.documents.map(d => d.billId), [one_.id]); assert.ok(other && far);
+  const sale = await submit("cs", { customer: "FLEET", vehicle: "", amount: 8000 }); await collect([sale]); const salePass = await issue(sale); assert.equal(salePass.vehicle, ""); assert.deepEqual(salePass.documents.map(d => d.billId), [sale.id]);
+  const neither = await submit("sa", { vehicle: "" }); await collect([neither]); await assert.rejects(issue(neither), /no vehicle number and no chassis number/);
+  await assert.rejects(issue(far), /from your branch/);
 });
 await check_("no function in the schema is open to the public API key", async () => {
   const open = (await db.query(`select p.oid::regprocedure::text f from pg_proc p where p.pronamespace='public'::regnamespace

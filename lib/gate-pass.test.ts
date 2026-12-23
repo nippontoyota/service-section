@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import QRCode from "qrcode";
 import type { Payment } from "./desk";
-import { gateCodeFromLink, gateMessage, gateCodePattern, type GateBill } from "./gate-pass";
+import { gateCodeFromLink, gateMessage, gateCodePattern, type GateBill, type GatePass } from "./gate-pass";
 import { newGatePass, codeForGatePass } from "./gate-pass-server";
 test("unguessable reproducible pass codes store only a hash and reject altered links", async () => {
  process.env.GATE_PASS_SIGNING_SECRET = "test-only-secret-".repeat(3);
@@ -31,6 +31,15 @@ test("unguessable reproducible pass codes store only a hash and reject altered l
  assert.ok(!message.includes("VIN:") && !message.includes("Customer ID:"), "Missing identifiers leave no stray blank line");
  process.env.GATE_PASS_SIGNING_SECRET = "short";
  assert.throws(() => newGatePass(), /not configured/);
+});
+
+test("a car with no plate is shown by its chassis number", async () => {
+ const pass: GatePass = { status: "Valid", id: "p", number: 9, customerName: "Asha", vehicle: "MBJUYML1STJ239079", vin: "MBJUYML1STJ239079" };
+ const message = gateMessage(pass);
+ assert.ok(message.includes("gate pass for chassis no. MBJUYML1STJ239079 is ready")); assert.ok(!message.includes("VIN:"), "not repeated");
+ const { gatePassDocument } = await import('./gate-pass-document');
+ assert.ok(gatePassDocument(pass, "data:image/png;base64,test", "n").includes("<h3>Chassis no. MBJUYML1STJ239079</h3>"));
+ assert.ok(gateMessage({ ...pass, vehicle: "KL01AB1234" }).includes("for vehicle KL01AB1234 is ready"));
 });
 
 test("counter-sale gate pass without a vehicle registration reads naturally", () => {
