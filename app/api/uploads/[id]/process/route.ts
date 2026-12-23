@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
 import { requireRole } from "@/lib/supabase-server";
 import { uploaderRoles } from "@/lib/desk";
+import { submittedPdfMessage } from "@/lib/cancellation";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -47,9 +48,11 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     const fileHash = createHash("sha256").update(bytes).digest("hex");
     const duplicateCheck = service
       .from("uploads")
-      .select("id, original_filename, created_at")
+      .select("id, bills(invoice_reference)")
       .eq("file_hash", fileHash)
       .not("confirmed_at", "is", null)
+      // Set when every bill in that PDF was cancelled, so it may be submitted again.
+      .is("released_at", null)
       .neq("id", id)
       .limit(3);
     const { extractBills, extractedBillFields } = await import("@/lib/pdf/extract");
@@ -62,7 +65,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       duplicateCheck,
     ]).finally(() => clearTimeout(timeout));
     if (duplicates.error) throw duplicates.error;
-    if (duplicates.data?.length) throw new Error("This PDF has already been submitted. Use the existing bill.");
+    if (duplicates.data?.length) throw new Error(submittedPdfMessage(duplicates.data[0].bills.map(b => b.invoice_reference)));
 
     const rows = extraction.bills.map((bill) => ({
       ...extractedBillFields(bill),

@@ -4,7 +4,7 @@ import { fixtureSnapshot } from "./test-fixtures";
 import { demoAction } from "./desk-demo";
 import { demoApproval, normalizeApprovalRequest } from "./approval";
 import { demoDeclareBillGroups } from "./bill-group";
-import { cancelBlock, cancelOwner, demoCancelBill, demoKeepBill, demoReplaceBills, demoSetAccessoriesCanceller, mayCancel, normalizeReplacements, replacedBy, replacementMatches, replaces, validateReplacement } from "./cancellation";
+import { cancelBlock, cancelOwner, demoCancelBill, demoKeepBill, demoReplaceBills, demoSetAccessoriesCanceller, mayCancel, normalizeReplacements, pdfAlreadySubmitted, replacedBy, replacementMatches, replaces, submittedPdfMessage, validateReplacement } from "./cancellation";
 import { cashierDailyReport, groupCustomers, indiaDate, report, type Snapshot } from "./desk";
 import { cashierRows, releaseCleared, sameCustomerBills, sameVehicleBills } from "./settlement";
 
@@ -104,4 +104,12 @@ test("one accessories canceller per branch, set by the administrator", () => {
 test("replacement answers are validated before they reach the database", () => {
   assert.equal(normalizeReplacements(undefined), null); assert.deepEqual(normalizeReplacements({ a: "b", c: false }), { a: "b", c: false });
   for (const bad of [[], "x", { a: true }, { a: "" }, { a: null }]) assert.throws(() => normalizeReplacements(bad), /Invalid/);
+});
+test("a PDF is a duplicate only while one of its bills is live", () => {
+  const data = setup(), [a, b] = data.bills;
+  for (const x of [a, b]) { x.upload_id = "same"; x.uploads = { ...x.uploads!, file_hash: "h" }; }
+  assert.equal(pdfAlreadySubmitted(data.bills, "h"), true); assert.equal(pdfAlreadySubmitted(data.bills, "h", "same"), false, "not a duplicate of itself");
+  a.cancelled_at = new Date().toISOString(); assert.equal(pdfAlreadySubmitted(data.bills, "h"), true, "the other bill in the PDF is live");
+  b.cancelled_at = a.cancelled_at; assert.equal(pdfAlreadySubmitted(data.bills, "h"), false); assert.equal(pdfAlreadySubmitted(data.bills, undefined), false);
+  assert.match(submittedPdfMessage(["TXK-1", null]), /already been submitted as TXK-1\./); assert.match(submittedPdfMessage([null]), /already been submitted\. Use/);
 });

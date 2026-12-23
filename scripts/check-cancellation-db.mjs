@@ -253,6 +253,24 @@ await check_("one employee at a time, only for advisors and Team Leaders", async
   for (const who of ["cashier", "guard", "accounts"]) await assert.rejects(find(who, "159"), /Advisor or Team Leader/);
   for (const role of ["anon", "authenticated"]) { await db.exec("set role " + role); try { await assert.rejects(db.query("select * from employees"), /permission denied/); } finally { await db.exec("reset role"); } }
 });
+await check_("a cancelled bill's PDF can be submitted again, once, and a live one cannot", async () => {
+  const hash = async (b, from) => { await db.query("update uploads set file_hash=(select file_hash from uploads where id=$2) where id=$1", [b.upload, from.upload]); return b; };
+  const released = async b => (await one("select released_at from uploads where id=$1", [b.upload])).released_at;
+  const first = await submit("sa", { reference: "SAME-1" }); assert.equal(await released(first), null);
+  const early = await hash(await draft("sa", { reference: "OTHER-1" }), first); await assert.rejects(confirm(early), /uploads_confirmed_hash_unique/);
+  await cancel("tl", first); assert.ok(await released(first));
+  const again = await hash(await draft("sa", { reference: "SAME-1" }), first); await credit([again]); await confirm(again);
+  assert.equal((await caseOf(again)).state, "pending"); assert.ok((await row(first)).cancelled_at, "the cancelled bill stays in the history");
+  const third = await hash(await draft("bp", { reference: "OTHER-2" }), first); await assert.rejects(confirm(third), /uploads_confirmed_hash_unique/);
+});
+await check_("a PDF with two bills stays blocked until both are cancelled", async () => {
+  const a = await draft("sa"), b = { ...a, id: randomUUID() };
+  await db.query("insert into bills(id,upload_id,uploaded_by,page_from,page_to,connection_key,connection_key_type,customer_reference,customer_name,vehicle_no_display,invoice_reference,invoice_date,amount_paise,payment_route) select $1,upload_id,uploaded_by,2,2,connection_key,connection_key_type,customer_reference,customer_name,vehicle_no_display,'SECOND-'||invoice_reference,invoice_date,5000,payment_route from bills where id=$2", [b.id, a.id]);
+  const each = v => JSON.stringify({ [a.id]: v, [b.id]: v });
+  await db.query("select app_confirm_upload($1,$2,$3,$4,false,$5,$6)", [staff.sa, a.upload, "{}", each({ skipWhatsApp: true, phone: null }), each({ hasOtherBills: false }), "{}"]);
+  const released = async () => (await one("select released_at from uploads where id=$1", [a.upload])).released_at;
+  await cancel("tl", a); assert.equal(await released(), null); await cancel("tl", b); assert.ok(await released());
+});
 await check_("no function in the schema is open to the public API key", async () => {
   const open = (await db.query(`select p.oid::regprocedure::text f from pg_proc p where p.pronamespace='public'::regnamespace
     and not exists(select 1 from pg_depend d where d.objid=p.oid and d.deptype='e')

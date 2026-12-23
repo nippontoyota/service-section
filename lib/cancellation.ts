@@ -69,6 +69,14 @@ export function normalizeReplacements(value: unknown): Record<string, Replacemen
   return value as Record<string, ReplacementChoice>;
 }
 
+export function submittedPdfMessage(references: (string | null)[]) {
+  const known = references.filter(Boolean).join(", ");
+  return `This PDF has already been submitted${known ? " as " + known : ""}. Use the existing bill. To move it to credit or insurance, the person who uploaded it can open it and change its payment type.`;
+}
+// Only a PDF with a live bill is a duplicate; one whose bills were all cancelled may be submitted again.
+export const pdfAlreadySubmitted = (bills: DeskBill[], hash: string | undefined, uploadId?: string) =>
+  Boolean(hash) && bills.some(b => b.upload_id !== uploadId && b.uploads?.confirmed_at && b.uploads.file_hash === hash && !isCancelled(b));
+
 // Demo equivalents. Each returns or mutates a snapshot the caller owns.
 export function demoReplaceBills(snapshot: Snapshot, actor: Pick<Staff, "id">, submitted: DeskBill[], choices: Record<string, ReplacementChoice | undefined>) {
   const now = new Date().toISOString();

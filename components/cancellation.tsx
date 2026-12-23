@@ -7,7 +7,8 @@ const reference = (value: string | null | undefined) => value || "an unread invo
 
 function askToCancel(bill: DeskBill, bills: DeskBill[], onSubmit: Submit) {
   const next = replacedBy(bill, bills);
-  const reason = window.prompt(`Why is ${reference(bill.invoice_reference)} being cancelled? This cannot be undone.`, next ? "Replaced by " + reference(next.reference) : "");
+  const reminder = next || (bill.settlement && !bill.settlement.revoked) ? "" : "If only the payment type is wrong, do not cancel. The person who uploaded it can open the bill and change Payment type to credit or insurance.\n\n";
+  const reason = window.prompt(`${reminder}Why is ${reference(bill.invoice_reference)} being cancelled? This cannot be undone.`, next ? "Replaced by " + reference(next.reference) : "");
   if (reason?.trim()) void onSubmit({ action: "cancel_bill", target: bill.id, reason });
 }
 

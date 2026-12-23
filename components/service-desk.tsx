@@ -21,7 +21,7 @@ import { ApprovalPanel, PaymentRoutePicker, TeamLeaderWorkspace } from "./approv
 import { approvalActions, demoApproval, normalizeApprovalRequest, validateApproval, cashierAccessible } from "@/lib/approval";
 import { SettlementPanel } from "./settlement-panel";
 import { billGroupDepartments, demoDeclareBillGroups, demoReleaseBillGroup, isBillGroupWaiting, validateDeclaration, type BillGroupDeclaration } from "@/lib/bill-group";
-import { cancelOwner, cancelsAccessories, demoCancelBill, demoKeepBill, demoReplaceBills, demoSetAccessoriesCanceller, replacedBy, validateReplacement, type ReplacementChoice } from "@/lib/cancellation";
+import { cancelOwner, cancelsAccessories, demoCancelBill, demoKeepBill, demoReplaceBills, demoSetAccessoriesCanceller, pdfAlreadySubmitted, replacedBy, validateReplacement, type ReplacementChoice } from "@/lib/cancellation";
 import { CancelBillButton, CancellationRequests, ReplacementNotice, ReplacementQuestion } from "./cancellation";
 import { billSectionLabels, sectionBills, type BillSection } from "@/lib/bill-sections";
 import "./service-desk.css";
@@ -369,7 +369,7 @@ export function ServiceDesk({ demo, ready, initial, initialError = "" }: { demo:
       report({ state: "reading", progress: 0 });
       const result = await requestJson("/api/demo/extract", { method: "POST", body: form }, false);
       const snapshot = readDemo();
-      if (snapshot.bills.some(b => b.uploads?.file_hash === result.hash && b.uploads?.confirmed_at)) throw new Error("This PDF has already been submitted");
+      if (pdfAlreadySubmitted(snapshot.bills, result.hash)) throw new Error("This PDF has already been submitted");
       const uploadId = item.uploadId || crypto.randomUUID();
       await demoPdf(uploadId, file);
       report({ uploadId, stored: true });
@@ -574,7 +574,7 @@ export function ServiceDesk({ demo, ready, initial, initialError = "" }: { demo:
           const submitted = item.bills.map(b => ({ ...b, token_number: billTokens[b.id], customer_phone: b.customer_phone || null, uploads: { ...b.uploads!, confirmed_at: now } }));
           if (demo) {
             let snapshot = readDemo();
-            if (snapshot.bills.some(b => b.upload_id !== item.uploadId && b.uploads?.confirmed_at && b.uploads.file_hash === item.bills[0].uploads?.file_hash)) throw new Error("This PDF has already been submitted");
+            if (pdfAlreadySubmitted(snapshot.bills, item.bills[0].uploads?.file_hash, item.uploadId)) throw new Error("This PDF has already been submitted");
             submitted.forEach(b => {
               const index = snapshot.bills.findIndex(existing => existing.id === b.id);
               snapshot.bills[index] = { ...b, customer_id: "demo-customer:" + customerKey(b) };
