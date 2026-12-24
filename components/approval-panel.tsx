@@ -1,7 +1,7 @@
 "use client";
 import { useRef, useState } from 'react';
 import { balance, canApprove, collected, customerKey, indiaDate, isCancelled, isUploaderRole, money, type DeskBill, type Snapshot, type Staff } from '@/lib/desk';
-import { approvalState, arrangementApproved, groupCreditCases, settlementFullyPaid, type ApprovalEntry } from '@/lib/approval';
+import { approvalState, arrangementApproved, byReceipt, groupCreditCases, settlementFullyPaid, type ApprovalEntry } from '@/lib/approval';
 import { employeeKey, employeeProblem, findDemoEmployee, looksLikeLogin, type Employee } from '@/lib/employees';
 import { payerBalance, rupees, vehicleKey, type SettlementDetails } from '@/lib/settlement';
 
@@ -196,11 +196,14 @@ export function TeamLeaderWorkspace({ snapshot, onSelect, onViewBill }: { snapsh
   const outstanding = (b: DeskBill) => billsFor(b).reduce((sum, x) => sum + (balance(x, snapshot.payments) || 0), 0);
   const isIn = (b: DeskBill, view: string) => view === 'pending' || view === 'returned' ? approvalState(b.settlement!) === view : view === 'settled' ? arrangementApproved(b.settlement) && outstanding(b) === 0 : view === 'overdue' ? arrangementApproved(b.settlement) && outstanding(b) > 0 && Boolean(b.settlement!.details.dueDate && b.settlement!.details.dueDate < indiaDate()) : arrangementApproved(b.settlement) && outstanding(b) > 0;
   const rows = cases.filter(b => isIn(b, tab) && (!kind || b.settlement!.kind === kind) && (!advisor || b.settlement!.details.responsibleStaffId === advisor || (!b.settlement!.details.responsibleStaffId && b.uploaded_by === advisor)) && (!due || (b.settlement!.details.dueDate || '9999') <= due) && billsFor(b).some(x => [x.customer_name, x.vehicle_no_display, x.invoice_reference, x.customer_reference, b.settlement!.details.insurer].some(v => v?.toLowerCase().includes(query.toLowerCase()))));
+  // Grouping keeps this order, so a customer's card sits where its first request does.
+  if (tab === 'settled') rows.sort(byReceipt);
+  const noReceipt = tab === 'settled' ? rows.filter(b => !b.settlement!.receipt_number).length : 0;
   const number = (value: number) => String(value).padStart(5, '0');
   const dueDate = (b: DeskBill, label = 'Due') => { const date = b.settlement!.details.dueDate; return <small>{label} {date || 'not set'}{isIn(b, 'overdue') && <span className="sd-overdue">Overdue</span>}</small>; };
   const followUp = (b: DeskBill) => { const next = b.settlement!.followups?.at(-1)?.nextDate; return next && <small>Follow-up {next}</small>; };
   const buttons = (b: DeskBill) => <div className="sd-actions"><button onClick={() => onViewBill(b)}>View bill</button><button className="sd-secondary" onClick={() => onSelect(b.id)}>Open</button></div>;
-  const heading = (b: DeskBill) => { const s = b.settlement!; return <><button className="sd-invoice" onClick={() => onSelect(b.id)}>{s.kind === 'credit' ? 'Credit' : 'Insurance'} · {number(s.number)}</button>{s.receipt_number && <small>Receipt {number(s.receipt_number)}</small>}</>; };
+  const heading = (b: DeskBill) => { const s = b.settlement!; return <><button className="sd-invoice" onClick={() => onSelect(b.id)}>{s.kind === 'credit' ? 'Credit' : 'Insurance'} · {number(s.number)}</button>{s.receipt_number ? <small>Receipt {number(s.receipt_number)}</small> : isIn(b, 'settled') && <small><span className="sd-overdue sd-no-receipt">No receipt yet</span></small>}</>; };
   // What else this customer has open, so a card never looks like the whole amount when it is not.
   const notShown = (shown: DeskBill[]) => {
     if (shown[0].settlement!.kind !== 'credit') return null;
@@ -213,6 +216,7 @@ export function TeamLeaderWorkspace({ snapshot, onSelect, onViewBill }: { snapsh
   };
   return <section className="sd-panel sd-tl-workspace"><h2>Approvals and payment follow-up</h2><div className="sd-tl-tabs" role="group" aria-label="Request views">{[['pending', 'Pending approval'], ['returned', 'Returned'], ['outstanding', 'Outstanding'], ['overdue', 'Overdue'], ['settled', 'Settled']].map(([value, label]) => <button key={value} aria-pressed={tab === value} onClick={() => setTab(value)}>{label}<strong>{cases.filter(b => isIn(b, value)).length}</strong></button>)}</div>
     <label className="sd-tl-search">Search<input value={query} onChange={e => setQuery(e.target.value)} placeholder="Customer, vehicle, invoice or insurer"/></label><details className="sd-disclosure"><summary>Filters</summary><div className="sd-filters"><label>Type<select value={kind} onChange={e => setKind(e.target.value)}><option value="">All types</option><option value="insurance">Insurance</option><option value="credit">Credit</option></select></label><label>Advisor following up<select value={advisor} onChange={e => setAdvisor(e.target.value)}><option value="">All staff</option>{snapshot.staff.filter(p => isUploaderRole(p.role)).map(p => <option key={p.id} value={p.id}>{p.full_name}</option>)}</select></label><label>Due by<input type="date" value={due} onChange={e => setDue(e.target.value)}/></label></div></details>
+    {noReceipt > 0 && <p className="sd-tl-receipts" role="status">{noReceipt === 1 ? '1 paid request needs a receipt' : noReceipt + ' paid requests need a receipt'}</p>}
     <div className="sd-tl-cases">{groupCreditCases(rows).map(group => { const b = group[0], s = b.settlement!;
       if (group.length === 1) return <article className="sd-tl-case" key={s.id}>
         <div className="sd-tl-case-main">{heading(b)}<h3>{b.customer_name}</h3><p>{b.vehicle_no_display} · {s.details.responsibleStaff || s.advisor_name}</p><small>{billsFor(b).map(x => x.invoice_reference).join(', ')}</small></div>

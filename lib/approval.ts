@@ -26,6 +26,12 @@ export function groupCreditCases(cases: DeskBill[]) {
   }
   return [...groups.values()];
 }
+// Settled requests: those still waiting for a receipt first, then the latest receipt.
+export const byReceipt = (a: DeskBill, b: DeskBill) => {
+  const x = a.settlement!, y = b.settlement!;
+  if (!x.receipt_number || !y.receipt_number) return Number(Boolean(x.receipt_number)) - Number(Boolean(y.receipt_number)) || y.number - x.number;
+  return y.receipt_number - x.receipt_number;
+};
 export const arrangementApproved = (s?: Settlement | null) => !s || ['approved', 'legacy_approved'].includes(approvalState(s));
 // Distinct from arrangementApproved: a freshly TL-approved request is not yet
 // collectible until the cashier explicitly accepts its terms (acknowledge_request).

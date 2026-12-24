@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { fixtureSnapshot } from './test-fixtures';
-import { groupCreditCases, demoApproval, normalizeApprovalRequest, arrangementApproved } from './approval';
+import { byReceipt, groupCreditCases, demoApproval, normalizeApprovalRequest, arrangementApproved } from './approval';
 import { demoSettlement, normalizeSettlementRequest, payerBalance, releaseCleared } from './settlement';
 import { demoAction } from './desk-demo';
 import { approvedPdf } from './pdf/approved-copy';
@@ -128,4 +128,13 @@ test('credit requests for one customer sit together; insurance and other custome
   const unknown = { customer_reference: null, customer_name: '', vin: '', vehicle_no_display: '' };
   assert.deepEqual(numbers([one(6, 'credit', undefined, unknown), one(7, 'credit', undefined, unknown)]), [[6], [7]], 'bills with no customer are never put together');
   assert.deepEqual(numbers([one(8, 'credit', 'C', { customer_name: 'Same Name' }), one(9, 'credit', 'D', { customer_name: 'Same Name' })]), [[8], [9]], 'a shared name is not enough');
+});
+
+test('settled requests without a receipt come first, then the latest receipt', () => {
+  const base = fixtureSnapshot().bills[0];
+  const one = (n: number, receipt_number: number | null, customer_id = 'c' + n) => ({ ...base, id: 'b' + n, customer_id, settlement: { id: 's' + n, number: n, kind: 'credit', receipt_number, details: {} } as never });
+  const numbers = (list: ReturnType<typeof one>[]) => groupCreditCases([...list].sort(byReceipt)).map(g => g.map(b => b.settlement!.number));
+  assert.deepEqual(numbers([one(38, 19), one(37, 20), one(32, 12), one(44, null), one(21, 22), one(45, null)]), [[45], [44], [21], [37], [38], [32]]);
+  assert.deepEqual(numbers([one(9, 30), one(5, 3, 'A'), one(4, null, 'A')]), [[4, 5], [9]], 'a customer still owed a receipt goes to the top as one card');
+  assert.deepEqual(numbers([one(9, 30), one(5, 3, 'A'), one(4, 31, 'A')]), [[4, 5], [9]], 'otherwise the card sits by its latest receipt');
 });
