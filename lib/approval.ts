@@ -16,6 +16,16 @@ export type ApprovalRequest = {
   target?: string; reason: string; followup: Pick<Followup, 'contact' | 'note' | 'promisedDate' | 'nextDate'>;
 };
 export const approvalState = (s: Settlement) => s.revoked ? 'revoked' : s.state || 'legacy_approved';
+// One entry per customer for credit, however many advisors raised a request. The insurer owes
+// an insurance request, so those are never combined. Each item is one bill standing for its request.
+export function groupCreditCases(cases: DeskBill[]) {
+  const groups = new Map<string, DeskBill[]>();
+  for (const b of cases) {
+    const key = b.settlement!.kind === 'credit' ? 'customer:' + (b.customer_id || customerKey(b)) : 'case:' + b.settlement!.id;
+    groups.set(key, [...(groups.get(key) ?? []), b]);
+  }
+  return [...groups.values()];
+}
 export const arrangementApproved = (s?: Settlement | null) => !s || ['approved', 'legacy_approved'].includes(approvalState(s));
 // Distinct from arrangementApproved: a freshly TL-approved request is not yet
 // collectible until the cashier explicitly accepts its terms (acknowledge_request).

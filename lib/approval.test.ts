@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { fixtureSnapshot } from './test-fixtures';
-import { demoApproval, normalizeApprovalRequest, arrangementApproved } from './approval';
+import { groupCreditCases, demoApproval, normalizeApprovalRequest, arrangementApproved } from './approval';
 import { demoSettlement, normalizeSettlementRequest, payerBalance, releaseCleared } from './settlement';
 import { demoAction } from './desk-demo';
 import { approvedPdf } from './pdf/approved-copy';
@@ -118,4 +118,14 @@ test('credit names the employee who answers for the money; insurance does not', 
   assert.equal(send({ employeeId: '101' }, 'insurance').employeeListed, undefined);
   const sent = run(actor, run(actor, data, 'save_request', { employeeId: '101' }), 'submit_request');
   assert.equal(run(tl, sent, 'approve_request', { employeeId: '101' }).bills[0].settlement!.details.employeeName, 'Demo Manager');
+});
+
+test('credit requests for one customer sit together; insurance and other customers do not', () => {
+  const base = fixtureSnapshot().bills[0];
+  const one = (n: number, kind: 'credit' | 'insurance', customer_id: string | undefined, extra = {}) => ({ ...base, id: 'b' + n, customer_id, settlement: { id: 's' + n, number: n, kind, details: {} } as never, ...extra });
+  const numbers = (list: ReturnType<typeof one>[]) => groupCreditCases(list).map(g => g.map(b => b.settlement!.number));
+  assert.deepEqual(numbers([one(1, 'credit', 'A'), one(2, 'credit', 'B'), one(3, 'credit', 'A', { vehicle_no_display: 'KL 01 ZZ 9999' }), one(4, 'insurance', 'A'), one(5, 'insurance', 'A')]), [[1, 3], [2], [4], [5]]);
+  const unknown = { customer_reference: null, customer_name: '', vin: '', vehicle_no_display: '' };
+  assert.deepEqual(numbers([one(6, 'credit', undefined, unknown), one(7, 'credit', undefined, unknown)]), [[6], [7]], 'bills with no customer are never put together');
+  assert.deepEqual(numbers([one(8, 'credit', 'C', { customer_name: 'Same Name' }), one(9, 'credit', 'D', { customer_name: 'Same Name' })]), [[8], [9]], 'a shared name is not enough');
 });

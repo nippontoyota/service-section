@@ -1,7 +1,7 @@
 "use client";
 import { useRef, useState } from 'react';
 import { balance, canApprove, collected, customerKey, indiaDate, isCancelled, isUploaderRole, money, type DeskBill, type Snapshot, type Staff } from '@/lib/desk';
-import { approvalState, arrangementApproved, settlementFullyPaid, type ApprovalEntry } from '@/lib/approval';
+import { approvalState, arrangementApproved, groupCreditCases, settlementFullyPaid, type ApprovalEntry } from '@/lib/approval';
 import { employeeKey, employeeProblem, findDemoEmployee, looksLikeLogin, type Employee } from '@/lib/employees';
 import { payerBalance, rupees, vehicleKey, type SettlementDetails } from '@/lib/settlement';
 
@@ -196,12 +196,39 @@ export function TeamLeaderWorkspace({ snapshot, onSelect, onViewBill }: { snapsh
   const outstanding = (b: DeskBill) => billsFor(b).reduce((sum, x) => sum + (balance(x, snapshot.payments) || 0), 0);
   const isIn = (b: DeskBill, view: string) => view === 'pending' || view === 'returned' ? approvalState(b.settlement!) === view : view === 'settled' ? arrangementApproved(b.settlement) && outstanding(b) === 0 : view === 'overdue' ? arrangementApproved(b.settlement) && outstanding(b) > 0 && Boolean(b.settlement!.details.dueDate && b.settlement!.details.dueDate < indiaDate()) : arrangementApproved(b.settlement) && outstanding(b) > 0;
   const rows = cases.filter(b => isIn(b, tab) && (!kind || b.settlement!.kind === kind) && (!advisor || b.settlement!.details.responsibleStaffId === advisor || (!b.settlement!.details.responsibleStaffId && b.uploaded_by === advisor)) && (!due || (b.settlement!.details.dueDate || '9999') <= due) && billsFor(b).some(x => [x.customer_name, x.vehicle_no_display, x.invoice_reference, x.customer_reference, b.settlement!.details.insurer].some(v => v?.toLowerCase().includes(query.toLowerCase()))));
+  const number = (value: number) => String(value).padStart(5, '0');
+  const dueDate = (b: DeskBill, label = 'Due') => { const date = b.settlement!.details.dueDate; return <small>{label} {date || 'not set'}{isIn(b, 'overdue') && <span className="sd-overdue">Overdue</span>}</small>; };
+  const followUp = (b: DeskBill) => { const next = b.settlement!.followups?.at(-1)?.nextDate; return next && <small>Follow-up {next}</small>; };
+  const buttons = (b: DeskBill) => <div className="sd-actions"><button onClick={() => onViewBill(b)}>View bill</button><button className="sd-secondary" onClick={() => onSelect(b.id)}>Open</button></div>;
+  const heading = (b: DeskBill) => { const s = b.settlement!; return <><button className="sd-invoice" onClick={() => onSelect(b.id)}>{s.kind === 'credit' ? 'Credit' : 'Insurance'} · {number(s.number)}</button>{s.receipt_number && <small>Receipt {number(s.receipt_number)}</small>}</>; };
+  // What else this customer has open, so a card never looks like the whole amount when it is not.
+  const notShown = (shown: DeskBill[]) => {
+    if (shown[0].settlement!.kind !== 'credit') return null;
+    const ids = new Set(shown.map(b => b.settlement!.id)), all = groupCreditCases(cases.filter(b => b.settlement!.kind === 'credit')).find(g => g.some(b => ids.has(b.settlement!.id)))!;
+    const others = all.filter(b => !ids.has(b.settlement!.id) && ['pending', 'returned', 'outstanding'].some(view => isIn(b, view)));
+    if (!others.length) return null;
+    const count = (label: string, match: (b: DeskBill) => boolean) => { const n = others.filter(match).length; return n ? n + ' ' + label : ''; };
+    const parts = [count('waiting for approval', b => isIn(b, 'pending')), count('returned to the advisor', b => isIn(b, 'returned')), count('overdue', b => isIn(b, 'overdue')), count('approved, not overdue yet', b => isIn(b, 'outstanding') && !isIn(b, 'overdue'))].filter(Boolean);
+    return <p className="sd-muted sd-tl-more">This customer&apos;s other credit requests: {parts.join(', ')}.</p>;
+  };
   return <section className="sd-panel sd-tl-workspace"><h2>Approvals and payment follow-up</h2><div className="sd-tl-tabs" role="group" aria-label="Request views">{[['pending', 'Pending approval'], ['returned', 'Returned'], ['outstanding', 'Outstanding'], ['overdue', 'Overdue'], ['settled', 'Settled']].map(([value, label]) => <button key={value} aria-pressed={tab === value} onClick={() => setTab(value)}>{label}<strong>{cases.filter(b => isIn(b, value)).length}</strong></button>)}</div>
     <label className="sd-tl-search">Search<input value={query} onChange={e => setQuery(e.target.value)} placeholder="Customer, vehicle, invoice or insurer"/></label><details className="sd-disclosure"><summary>Filters</summary><div className="sd-filters"><label>Type<select value={kind} onChange={e => setKind(e.target.value)}><option value="">All types</option><option value="insurance">Insurance</option><option value="credit">Credit</option></select></label><label>Advisor following up<select value={advisor} onChange={e => setAdvisor(e.target.value)}><option value="">All staff</option>{snapshot.staff.filter(p => isUploaderRole(p.role)).map(p => <option key={p.id} value={p.id}>{p.full_name}</option>)}</select></label><label>Due by<input type="date" value={due} onChange={e => setDue(e.target.value)}/></label></div></details>
-    <div className="sd-tl-cases">{rows.map(b => { const s = b.settlement!, group = billsFor(b), last = s.followups?.at(-1); return <article className="sd-tl-case" key={s.id}>
-      <div className="sd-tl-case-main"><button className="sd-invoice" onClick={() => onSelect(b.id)}>{s.kind === 'credit' ? 'Credit' : 'Insurance'} · {String(s.number).padStart(5, '0')}</button>{s.receipt_number && <small>Receipt {String(s.receipt_number).padStart(5, '0')}</small>}<h3>{b.customer_name}</h3><p>{b.vehicle_no_display} · {s.details.responsibleStaff || s.advisor_name}</p><small>{group.map(x => x.invoice_reference).join(', ')}</small></div>
-      <div className="sd-tl-case-status"><strong>{money(outstanding(b))} outstanding</strong><small>Due {s.details.dueDate || 'not set'}</small>{last?.nextDate && <small>Follow-up {last.nextDate}</small>}</div>
-      <div className="sd-actions"><button onClick={() => onViewBill(b)}>View bill</button><button className="sd-secondary" onClick={() => onSelect(b.id)}>Open</button></div>
-    </article>; })}</div>{!rows.length && <p className="sd-muted">No requests in this view.</p>}
+    <div className="sd-tl-cases">{groupCreditCases(rows).map(group => { const b = group[0], s = b.settlement!;
+      if (group.length === 1) return <article className="sd-tl-case" key={s.id}>
+        <div className="sd-tl-case-main">{heading(b)}<h3>{b.customer_name}</h3><p>{b.vehicle_no_display} · {s.details.responsibleStaff || s.advisor_name}</p><small>{billsFor(b).map(x => x.invoice_reference).join(', ')}</small></div>
+        <div className="sd-tl-case-status"><strong>{money(outstanding(b))} outstanding</strong>{dueDate(b)}{followUp(b)}</div>
+        {buttons(b)}{notShown(group)}
+      </article>;
+      const vehicles = [...new Set(group.flatMap(billsFor).map(x => x.vehicle_no_display).filter(Boolean))];
+      const earliest = [...group].sort((x, y) => (x.settlement!.details.dueDate || '9999').localeCompare(y.settlement!.details.dueDate || '9999'))[0];
+      return <article className="sd-tl-case sd-tl-customer" key={s.id} aria-label={`${b.customer_name}, ${group.length} credit requests`}>
+        <div className="sd-tl-case-main"><h3>{b.customer_name}</h3><p>{vehicles.join(', ')}{vehicles.length ? ' · ' : ''}{group.length} credit requests</p></div>
+        <div className="sd-tl-case-status"><strong>{money(group.reduce((sum, x) => sum + outstanding(x), 0))} outstanding</strong>{dueDate(earliest, 'Earliest due')}</div>
+        <ul>{group.map(x => <li key={x.settlement!.id}>
+          <div className="sd-tl-case-main">{heading(x)}<p>{x.settlement!.details.responsibleStaff || x.settlement!.advisor_name}{vehicles.length > 1 && x.vehicle_no_display ? ' · ' + x.vehicle_no_display : ''}</p><small>{billsFor(x).map(y => y.invoice_reference).join(', ')}</small></div>
+          <div className="sd-tl-case-status"><strong>{money(outstanding(x))}</strong>{dueDate(x)}{followUp(x)}</div>
+          {buttons(x)}
+        </li>)}</ul>{notShown(group)}
+      </article>; })}</div>{!rows.length && <p className="sd-muted">No requests in this view.</p>}
   </section>;
 }
