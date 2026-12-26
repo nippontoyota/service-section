@@ -271,6 +271,20 @@ await check_("a PDF with two bills stays blocked until both are cancelled", asyn
   const released = async () => (await one("select released_at from uploads where id=$1", [a.upload])).released_at;
   await cancel("tl", a); assert.equal(await released(), null); await cancel("tl", b); assert.ok(await released());
 });
+await check_("job cards, previews and unread files cannot be submitted; warranty and AMC notes can", async () => {
+  const file = async (kind, billType, set = "") => { const b = await draft("sa"); await db.query("update bills set field_confidence=$2" + set + " where id=$1", [b.id, JSON.stringify({ document: { kind, billType } })]); return b; };
+  const note = ", amount_paise=null, amount_evidence='No monetary total stated; covered by AMC.'";
+  const live = async b => Boolean((await one("select confirmed_at from uploads where id=$1", [b.upload])).confirmed_at);
+  for (const [b, message] of [
+    [await file("unknown", "Job card", ", amount_paise=null, invoice_reference=null"), /job card/],
+    [await file("unknown", "Preview invoice", ", invoice_reference=null"), /preview invoice/],
+    [await file("unknown", "Unclassified document"), /not recognised/],
+    [await file("invoice", "Service invoice", ", invoice_reference=' '"), /No invoice number/],
+    [await file("invoice", "Service invoice", ", amount_paise=null"), /total could not be read/],
+    [await file("amc_note", "AMC service note", ", amount_paise=null"), /total could not be read/],
+  ]) { await assert.rejects(confirm(b), message); await assert.rejects(confirm(b, { replacements: null }), message); assert.equal(await live(b), false); }
+  for (const b of [await file("invoice", "Service invoice"), await file("invoice", "Service invoice", ", amount_paise=0"), await file("amc_note", "AMC service note", note), await file("warranty_note", "Warranty repair note", note), await file("invoice", "Extended warranty · Toyota", note)]) { await confirm(b); assert.equal(await live(b), true); }
+});
 await check_("no function in the schema is open to the public API key", async () => {
   const open = (await db.query(`select p.oid::regprocedure::text f from pg_proc p where p.pronamespace='public'::regnamespace
     and not exists(select 1 from pg_depend d where d.objid=p.oid and d.deptype='e')

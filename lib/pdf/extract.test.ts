@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { PDFDocument, StandardFonts } from "pdf-lib";
 import { extractBills, extractedBillFields } from "./extract";
-import { billType, customerKey, groupCustomers, isSupportingNote, report, type DeskBill } from "../desk";
+import { billType, customerKey, groupCustomers, isSupportingNote, report, submissionProblem, type DeskBill } from "../desk";
 import { freshDemo } from "../desk-demo";
 
 // Expected values verified against PDF contents, independent of their filenames.
@@ -190,4 +190,22 @@ test("Shared owner IDs link service and coverage documents without grouping prov
   assert.equal(summary.unpaid.length, 8, "Imported invoices await payment");
   assert.equal(summary.paidAmount, 0, "Import does not invent payments");
   assert.equal(bills.reduce((sum,b) => sum + (b.amount_paise ?? 0),0), 35912100);
+});
+
+test("only finished invoices and warranty or AMC notes can be submitted", async () => {
+  const read = async (...lines: string[]) => {
+    const doc = await PDFDocument.create(), page = doc.addPage(), font = await doc.embedFont(StandardFonts.Helvetica);
+    lines.forEach((line, i) => page.drawText(line, { x: 40, y: 780 - i * 20, size: 11, font }));
+    return extractedBillFields((await extractBills(await doc.save())).bills[0]) as unknown as DeskBill;
+  };
+  const invoice = await read("Tax Invoice", "TXD26-99999(Cash)", "Reg. No. KL01ZZ0001", "GSJ26-99999", "G.Total 1,180.00");
+  assert.equal(submissionProblem(invoice), null);
+  assert.equal(submissionProblem(await read("Warranty Repair Note : BSD26-99999", "Reg. No. KL01ZZ0001")), null);
+  assert.equal(submissionProblem(await read("AMC Service Note : ASD26-99999", "Reg. No. KL01ZZ0001")), null);
+  assert.match(submissionProblem(await read("Preview Invoice", "Reg. No. KL01ZZ0001", "GSJ26-99999", "G.Total 1,180.00"))!, /preview invoice/);
+  assert.match(submissionProblem(await read("Job Order GSJ26-99999", "Reg. No: KL01ZZ0001"))!, /job card/);
+  assert.match(submissionProblem(await read("Vehicle inspection report"))!, /not recognised/);
+  assert.match(submissionProblem({ ...invoice, amount_paise: null })!, /total could not be read/);
+  assert.match(submissionProblem({ ...invoice, invoice_reference: null })!, /No invoice number/);
+  assert.equal(submissionProblem({ ...invoice, amount_paise: 0 }), null, "a zero-value invoice is still an invoice");
 });

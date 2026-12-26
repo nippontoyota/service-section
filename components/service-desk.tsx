@@ -3,7 +3,7 @@
 import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import Image from "next/image";
 import { ArrowUpRight, Check, ChevronRight, Eye, EyeOff, FileText, LayoutDashboard, LogOut, Search, ShieldCheck, Trash2, Upload, Users, X } from "lucide-react";
-import { balance, canApprove, cashierDailyReport, compareCashierTokens, paymentReferenceLabel, billAmount, billType, isCancelled, isSupportingNote, isUploaderRole, customerKey, groupCustomers, isPaid, indiaDate, money, report, teamLeaderBranchBills, tokenNumber, type DeskBill, type Metric, type Snapshot, type Staff } from "@/lib/desk";
+import { balance, canApprove, cashierDailyReport, compareCashierTokens, paymentReferenceLabel, billAmount, billType, isCancelled, isSupportingNote, isUploaderRole, customerKey, groupCustomers, isPaid, indiaDate, money, report, submissionProblem, teamLeaderBranchBills, tokenNumber, type DeskBill, type Metric, type Snapshot, type Staff } from "@/lib/desk";
 import { DEMO_KEY, demoAccounts, demoAction, demoDeleteStaff, demoPdf, freshDemo, upgradeDemo } from "@/lib/desk-demo";
 import type { ExtractedBill } from "@/lib/pdf/extract";
 import { importReferenceBills, isBuiltInSample } from "@/lib/import-reference-bills";
@@ -535,7 +535,7 @@ export function ServiceDesk({ demo, ready, initial, initialError = "" }: { demo:
     if (files.some(f => !f.bills.length || f.state === "uploading" || f.state === "reading")) {
       setNotice("Finish reading or remove the remaining PDFs before submitting this batch."); return;
     }
-    const candidates = only ? [only] : files.filter(f => f.bills.length && f.state === "ready");
+    const candidates = (only ? [only] : files).filter(submittable);
     if (!candidates.length) return;
     // Validate each PDF independently -- one incomplete bill (e.g. a mixed-customer
     // batch where only some bills have answered the bill-group question) must not
@@ -696,6 +696,8 @@ export function ServiceDesk({ demo, ready, initial, initialError = "" }: { demo:
     } catch (e) { if (request === pdfRequest.current) { setPdfError(e instanceof Error ? e.message : "PDF could not be loaded"); setPdfLoading(false); } }
   }
 
+  const blocked = (item: UploadFile) => item.bills.some(b => submissionProblem(b));
+  function submittable(item: UploadFile) { return item.bills.length > 0 && item.state === "ready" && !blocked(item); }
   function submitLabel(items: UploadFile[]) {
     return items.length > 1 ? "Submit all reviewed bills" : "Submit reviewed bills";
   }
@@ -755,6 +757,8 @@ export function ServiceDesk({ demo, ready, initial, initialError = "" }: { demo:
   const paymentBill = paymentForm ? data.bills.find(b => b.id === paymentForm.billId) ?? preview.find(b => b.id === paymentForm.billId) : undefined;
   const selected = data.bills.find(b => b.id === selectedId) ?? preview.find(b => b.id === selectedId);
   const compactCashier = profile.role === "cashier" && selected?.settlement?.state === "approved" && !selected.settlement.revoked;
+  // Set only on the advisor's own draft: a submitted bill keeps its normal view.
+  const draftProblem = selected && isUploaderRole(profile.role) && selected.uploaded_by === profile.id && !selected.uploads?.confirmed_at ? submissionProblem(selected) : null;
   const compactBill = (profile.role === "team_leader" && Boolean(selected?.settlement)) || compactCashier;
   const person = (id: string | null) => data.staff.find(p => p.id === id)?.full_name ?? (id ? "Staff member" : "Deleted staff account");
   const billState = (b: DeskBill) => !b.uploads?.confirmed_at ? "Draft" : isCancelled(b) ? "Cancelled" : replacedBy(b, data.bills) ? "Cancellation requested" : isBillGroupWaiting(b) ? "Waiting on other bills" : settlementStatus(b, data.payments);
@@ -889,13 +893,13 @@ export function ServiceDesk({ demo, ready, initial, initialError = "" }: { demo:
         </section>
       </>}
     </main>
-    {uploadOpen && <UploadDialog onClose={() => { if (!batchLock.current && !feedback.lock.current) setUploadOpen(false); }} footer={<div className="sd-actions sd-upload-footer"><button className="sd-secondary" disabled={batchBusy || busy || needsRefresh || !files.some(f => !f.bills.length && (f.state === "selected" || f.state === "failed") && (f.file || f.stored))} onClick={() => void uploadFiles()}>Upload &amp; read all</button><button className="sd-primary" disabled={batchBusy || busy || needsRefresh || !files.some(f => f.state === "ready")} onClick={() => void submit()}>{submitLabel(files.filter(f => f.state === "ready"))}</button>{needsRefresh && <button onClick={() => void perform(refreshStatus)}>Refresh status</button>}<OperationStatus operation={feedback.operation}/></div>}>
+    {uploadOpen && <UploadDialog onClose={() => { if (!batchLock.current && !feedback.lock.current) setUploadOpen(false); }} footer={<div className="sd-actions sd-upload-footer"><button className="sd-secondary" disabled={batchBusy || busy || needsRefresh || !files.some(f => !f.bills.length && (f.state === "selected" || f.state === "failed") && (f.file || f.stored))} onClick={() => void uploadFiles()}>Upload &amp; read all</button><button className="sd-primary" disabled={batchBusy || busy || needsRefresh || !files.some(submittable)} onClick={() => void submit()}>{submitLabel(files.filter(submittable))}</button>{needsRefresh && <button onClick={() => void perform(refreshStatus)}>Refresh status</button>}<OperationStatus operation={feedback.operation}/></div>}>
       <header className="sd-upload-heading"><div><p>Choose a payment route for every bill. Save insurance or credit forms before submitting. Up to 10 PDFs · 10 MB each.</p></div>
         <label className="sd-upload-button"><Upload size={20}/>Add PDFs<input aria-label="Add PDFs" type="file" accept=".pdf,application/pdf" multiple disabled={batchBusy || busy} onChange={e => { addFiles(Array.from(e.target.files ?? [])); e.target.value = ""; }}/></label>
       </header>
-      <p className="sd-upload-summary" role="status">{files.filter(f => f.state === "ready").length} ready · {files.filter(f => f.error).length} failed · {files.length} / 10 PDFs</p>
+      <p className="sd-upload-summary" role="status">{files.filter(submittable).length} ready · {files.filter(blocked).length ? files.filter(blocked).length + " cannot be submitted · " : ""}{files.filter(f => f.error).length} failed · {files.length} / 10 PDFs</p>
       <div className="sd-upload-queue">{files.map(f => <section className={"sd-queue-item" + (f.error ? " has-error" : "")} key={f.id}>
-        <div className="sd-upload-file"><FileText size={19} aria-hidden="true"/><span><strong>{f.name}</strong><small>{({ selected: "Ready to upload", uploading: "Uploading…", reading: "Reading bill details…", ready: "Ready for review", failed: "Failed", submitting: "Submitting…" })[f.state]}</small></span><button disabled={batchBusy || busy} aria-label={"Remove " + f.name} onClick={() => void removeFile(f)}><X size={16}/></button></div>
+        <div className="sd-upload-file"><FileText size={19} aria-hidden="true"/><span><strong>{f.name}</strong><small>{f.state === "ready" && blocked(f) ? "Cannot be submitted" : ({ selected: "Ready to upload", uploading: "Uploading…", reading: "Reading bill details…", ready: "Ready for review", failed: "Failed", submitting: "Submitting…" })[f.state]}</small></span><button disabled={batchBusy || busy} aria-label={"Remove " + f.name} onClick={() => void removeFile(f)}><X size={16}/></button></div>
         {f.state === "uploading" && <><progress aria-label={"Uploading " + f.name} max={100} value={f.progress}/><small>{f.progress}% uploaded</small></>}
         {f.state === "reading" && <progress aria-label={"Reading " + f.name}/> }
         {f.error && <p className="sd-warning" role="alert">{f.error}</p>}
@@ -912,12 +916,13 @@ export function ServiceDesk({ demo, ready, initial, initialError = "" }: { demo:
           <div className="sd-review-heading"><div><small>Invoice</small><h3 className="sd-review-reference">{b.invoice_reference || "Invoice number not read"}</h3></div><div className="sd-review-amount"><small>Bill amount</small><strong>{billAmount(b)}</strong></div></div>
           <div className="sd-review-customer"><small>Customer</small><strong>{b.customer_name || "Customer not read"}</strong></div>
           <dl className="sd-review-fields"><div><dt>Vehicle</dt><dd>{b.vehicle_no_display || "Vehicle not read"}</dd></div><div><dt>Invoice date</dt><dd>{b.invoice_date || "Date not read"}</dd></div></dl>
+          {submissionProblem(b) ? <p className="sd-warning sd-blocked" role="alert">{submissionProblem(b)}</p> : <>
           {!isSupportingNote(b) && <PaymentRoutePicker bill={b} busy={busy || batchBusy || needsRefresh} onChoose={route => choosePaymentRoute(b, route)}/>}
           {!isSupportingNote(b) && <BillGroupDeclare value={billGroupChoice[b.id]} disabled={batchBusy || busy} onChange={decl => setBillGroupChoice(current => ({ ...current, [b.id]: decl }))}/>}
           <ReplacementQuestion draft={data.bills.find(x => x.id === b.id) ?? b} snapshot={data} value={replacementChoice[b.id]} disabled={batchBusy || busy} onChange={choice => setReplacementChoice(current => ({ ...current, [b.id]: choice }))}/>
           <label>Token number (optional)<input value={tokens[b.id] ?? b.token_number ?? ""} onChange={e => setTokens(current => ({ ...current, [b.id]: e.target.value }))} maxLength={30} placeholder="Enter token from your token machine" disabled={batchBusy || busy}/></label>
           <small className="sd-review-evidence">{b.amount_evidence}</small>
-          {b.extraction_issues.map(issue => <p className="sd-warning" key={issue}>{issue}</p>)}
+          {b.extraction_issues.map(issue => <p className="sd-warning" key={issue}>{issue}</p>)}</>}
           <div className="sd-actions"><button onClick={() => { setSelectedId(b.id); void openPdf(b); }}><Eye size={16}/>View bill</button><button className="sd-danger" disabled={batchBusy || busy} onClick={() => void deleteBill(b)}><Trash2 size={16}/>Delete draft</button></div>
         </article>)}
       </section>)}</div>
@@ -932,17 +937,18 @@ export function ServiceDesk({ demo, ready, initial, initialError = "" }: { demo:
       <dl className="sd-details"><div><dt>Token number</dt><dd>{selected.token_number || "Not assigned"}</dd></div><div><dt>Original file</dt><dd>{selected.uploads?.original_filename || "—"}</dd></div><div><dt>Document type</dt><dd>{billType(selected)}</dd></div><div><dt>Job / repair reference</dt><dd>{selected.job_card_reference || "Not read"}</dd></div><div><dt>Customer ID from PDF</dt><dd>{selected.customer_reference || "Not stated / not read"}</dd></div><div><dt>Customer / vehicle owner</dt><dd>{selected.customer_name || "Not read"}</dd></div><div><dt>Billed to</dt><dd>{selected.field_confidence?.document?.billedTo || selected.customer_name || "Not read"}</dd></div><div><dt>Invoice date</dt><dd>{selected.invoice_date || "Not read"}</dd></div><div><dt>VIN</dt><dd>{selected.vin || "Not read"}</dd></div><div><dt>Uploaded by</dt><dd>{selected.reference_file ? "Local PDF import" : person(selected.uploaded_by)}</dd></div><div><dt>Approved by</dt><dd>{selected.approval_status === "approved" ? person(selected.approved_by) : isSupportingNote(selected) ? "Supporting note — no collection" : isCancelled(selected) ? "Cancelled" : "Awaiting cashier"}</dd></div><div><dt>PDF pages</dt><dd>{selected.page_from}–{selected.page_to}</dd></div><div><dt>Status</dt><dd>{billState(selected)}</dd></div></dl>
       <div className="sd-extraction"><strong>Read directly from PDF</strong><p>{selected.amount_evidence || "No readable total found"}</p>{selected.field_confidence?.document?.typeEvidence && <p>{selected.field_confidence.document.typeEvidence}</p>}<small>{isSupportingNote(selected) ? "Supporting service note. No monetary total is stated; this document is retained with the customer’s bills and excluded from financial totals." : "Invoice totals come from the PDF. Collections and approved arrangements are recorded separately."}</small></div>
       {selected.extraction_issues.map(issue => <p className="sd-warning" key={issue}>{issue}</p>)}</>}
-      {isUploaderRole(profile.role) && selected.uploaded_by === profile.id && !selected.uploads?.confirmed_at && <label>Token number (optional)<input value={tokens[selected.id] ?? selected.token_number ?? ""} onChange={e => setTokens(current => ({ ...current, [selected.id]: e.target.value }))} maxLength={30} placeholder="Enter token from your token machine" disabled={batchBusy || busy}/></label>}
+      {draftProblem && <p className="sd-warning sd-blocked" role="alert">{draftProblem}</p>}
+      {!draftProblem && isUploaderRole(profile.role) && selected.uploaded_by === profile.id && !selected.uploads?.confirmed_at && <label>Token number (optional)<input value={tokens[selected.id] ?? selected.token_number ?? ""} onChange={e => setTokens(current => ({ ...current, [selected.id]: e.target.value }))} maxLength={30} placeholder="Enter token from your token machine" disabled={batchBusy || busy}/></label>}
       <div className="sd-actions">{compactCashier && !demo && selected.settlement?.kind === "insurance" ? <a className="sd-secondary" href={`/api/bills/${selected.id}/approved-pdf`} target="_blank" rel="noreferrer"><FileText size={16}/>View bill</a> : <button className="sd-secondary" disabled={pdfLoading} onClick={() => void openPdf(selected)}><FileText size={16}/>{compactBill ? "View bill" : "View original PDF"}</button>}
-        {isUploaderRole(profile.role) && selected.uploaded_by === profile.id && !selected.uploads?.confirmed_at && <button className="sd-primary" disabled={busy || batchBusy} onClick={() => void submit()}>{submitLabel(files.filter(f => f.state === "ready"))}</button>}
+        {!draftProblem && isUploaderRole(profile.role) && selected.uploaded_by === profile.id && !selected.uploads?.confirmed_at && <button className="sd-primary" disabled={busy || batchBusy} onClick={() => void submit()}>{submitLabel(files.filter(submittable))}</button>}
         {isUploaderRole(profile.role) && selected.uploaded_by === profile.id && !selected.uploads?.confirmed_at && selected.approval_status === "pending" && <button className="sd-danger" disabled={busy || batchBusy} onClick={() => void deleteBill(selected)}><Trash2 size={16}/>Delete bill</button>}
         <CancelBillButton bill={selected} snapshot={data} actor={profile} busy={busy || needsRefresh} onSubmit={action}/>
         {!demo && profile.role === "super_admin" && selected.approval_status === "pending" && selected.amount_paise === null && !isSupportingNote(selected) && <button disabled={busy} onClick={() => void action({action:"reextract",target:selected.id})}>Re-read original PDF</button>}
       </div>
       <ReplacementNotice bill={selected} snapshot={data} onSelect={selectBill}/>
-      {!isSupportingNote(selected) && !isCancelled(selected) && isUploaderRole(profile.role) && selected.uploaded_by === profile.id && <PaymentRoutePicker bill={selected} busy={busy || batchBusy || needsRefresh} onChoose={route => choosePaymentRoute(selected, route)}/>}
-      {!isSupportingNote(selected) && isUploaderRole(profile.role) && selected.uploaded_by === profile.id && !selected.uploads?.confirmed_at && <BillGroupDeclare value={billGroupChoice[selected.id]} disabled={batchBusy || busy} onChange={decl => setBillGroupChoice(current => ({ ...current, [selected.id]: decl }))}/>}
-      {isUploaderRole(profile.role) && selected.uploaded_by === profile.id && !selected.uploads?.confirmed_at && <ReplacementQuestion draft={selected} snapshot={data} value={replacementChoice[selected.id]} disabled={batchBusy || busy} onChange={choice => setReplacementChoice(current => ({ ...current, [selected.id]: choice }))}/>}
+      {!draftProblem && !isSupportingNote(selected) && !isCancelled(selected) && isUploaderRole(profile.role) && selected.uploaded_by === profile.id && <PaymentRoutePicker bill={selected} busy={busy || batchBusy || needsRefresh} onChoose={route => choosePaymentRoute(selected, route)}/>}
+      {!draftProblem && !isSupportingNote(selected) && isUploaderRole(profile.role) && selected.uploaded_by === profile.id && !selected.uploads?.confirmed_at && <BillGroupDeclare value={billGroupChoice[selected.id]} disabled={batchBusy || busy} onChange={decl => setBillGroupChoice(current => ({ ...current, [selected.id]: decl }))}/>}
+      {!draftProblem && isUploaderRole(profile.role) && selected.uploaded_by === profile.id && !selected.uploads?.confirmed_at && <ReplacementQuestion draft={selected} snapshot={data} value={replacementChoice[selected.id]} disabled={batchBusy || busy} onChange={choice => setReplacementChoice(current => ({ ...current, [selected.id]: choice }))}/>}
       {isBillGroupWaiting(selected) && !isCancelled(selected) && <section className="sd-related"><h3>Waiting on other bills</h3><p>Declared {selected.group!.declared_total} invoice{selected.group!.declared_total === 1 ? "" : "s"} for this customer · {selected.group!.declared_departments.map(d => billGroupDepartmentLabels[d] || d).join(", ")}</p>{isUploaderRole(profile.role) && selected.uploaded_by === profile.id && <button disabled={busy} onClick={() => { const reason = window.prompt("Release this customer's bills to the cashier now, before all declared bills are in? Say why."); if (reason) void action({ action: "release_bill_group", target: selected.group!.id, reason }); }}>Release to cashier anyway</button>}</section>}
       {!isSupportingNote(selected) && !isUploaderRole(profile.role) && !compactCashier && profile.role !== "bp_team_leader" && <ApprovalPanel key={selected.id + ":" + (selected.settlement?.revision || 0) + ":" + (selected.payment_route || "")} bill={selected} snapshot={{ ...data, bills: [...new Map([...preview, ...data.bills].map(b => [b.id, b])).values()] }} actor={profile} busy={busy || needsRefresh} onSubmit={action} demo={demo} onViewBill={bill => { selectBill(bill.id); void openPdf(bill); }}/>}
       {compactCashier && <section className="sd-cashier-summary">

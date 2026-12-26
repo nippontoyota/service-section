@@ -82,6 +82,7 @@
 @keyframes sd-notice-in{from{opacity:0;transform:translateY(-6px)}}
 @media(prefers-reduced-motion:reduce){.sd-notice,.sd-empty{animation:none}}
 .sd-alert,.sd-warning{background:#fff5e3;color:#805515;padding:12px;border-radius:8px;font-size:13px;line-height:1.6}
+.sd-warning.sd-blocked{background:#fdecec;color:#9b1018;font-weight:600}
 .sd-filters{display:flex;flex-wrap:wrap;gap:13px;align-items:flex-end;margin:22px 0}
 .sd-filters label{max-width:210px}
 .sd-filters input,.sd-filters select{padding:9px 11px;font-size:12px}

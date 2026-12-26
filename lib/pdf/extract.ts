@@ -164,6 +164,11 @@ function documentDetails(text: string, invoice: string, job: string, billedTo: s
       billType = warranty[1] ? "Service · customer portion (extended warranty)" : "Service · customer portion (warranty)";
       evidence += "; " + warranty[0].replace(/\s+/g, " ");
     }
+  } else if (!invoice && /^\s*Preview Invoice\b/im.test(text)) {
+    // Printed before the invoice is finalised: it has a total but no invoice number.
+    billType = "Preview invoice"; evidence = "Preview Invoice heading; no invoice number";
+  } else if (!invoice && /^\s*Job Order\b/im.test(text)) {
+    billType = "Job card"; evidence = "Job Order heading; no invoice number";
   } else if (/Tax Invoice/i.test(text)) { kind = "invoice"; billType = "Tax invoice"; evidence = "Tax Invoice heading"; }
   return { kind, billType, billedTo, typeEvidence: evidence };
 }

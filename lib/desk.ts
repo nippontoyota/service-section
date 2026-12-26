@@ -73,6 +73,18 @@ export const isSupportingNote = (bill: DeskBill) => bill.amount_paise === null
   && (["warranty_note", "amc_note"].includes(bill.field_confidence?.document?.kind ?? "")
     || Boolean(bill.field_confidence?.document?.billType?.startsWith("Extended warranty")))
   && bill.amount_evidence.startsWith("No monetary total stated;");
+// Why this file cannot be submitted, or null when it can. app_confirm_upload applies the same rule.
+export function submissionProblem(bill: DeskBill): string | null {
+  const document = bill.field_confidence?.document;
+  if (document?.kind === "unknown") {
+    if (document.billType === "Preview invoice") return "This is a preview invoice. Upload the final invoice.";
+    if (document.billType === "Job card") return "This is a job card, not an invoice. Upload the final invoice.";
+    return "This PDF was not recognised as an invoice. Upload the final invoice, or a warranty or AMC note.";
+  }
+  if (!bill.invoice_reference?.trim()) return "No invoice number could be read. Upload the final invoice.";
+  if (bill.amount_paise === null && !isSupportingNote(bill)) return "The invoice total could not be read. Upload the original digital invoice.";
+  return null;
+}
 export const billAmount = (bill: DeskBill) => isSupportingNote(bill) ? "No amount stated" : money(bill.amount_paise);
 export const indiaDate = (value = new Date().toISOString()) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(value));
 export const collected = (bill: DeskBill, payments: Payment[]) => payments.filter(p => p.bill_id === bill.id && !p.is_archived).reduce((sum, p) => sum + p.amount_paise, 0);
