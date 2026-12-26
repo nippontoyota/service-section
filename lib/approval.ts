@@ -1,5 +1,5 @@
 import { balance, canApprove, collected, customerKey, indiaDate, isCancelled, isSupportingNote, isUploaderRole, jobTitle, reviewsRequests, type DeskBill, type Snapshot, type Staff } from './desk';
-import { demoResponsible, employeeProblem } from './employees';
+import { demoResponsible, employeeKey, employeeProblem } from './employees';
 import { payerCollected, vehicleKey, type Settlement, type SettlementDetails } from './settlement';
 
 export const approvalActions = ['save_request', 'submit_request', 'approve_request', 'return_request', 'acknowledge_request', 'add_followup', 'set_bill_route', 'issue_receipt'] as const;
@@ -25,6 +25,21 @@ export function groupCreditCases(cases: DeskBill[]) {
     groups.set(key, [...(groups.get(key) ?? []), b]);
   }
   return [...groups.values()];
+}
+// Unpaid credit per responsible employee, largest first. Requests with no employee ID share one
+// entry with an empty id, last, so the entries always add up to the whole list.
+export type CreditPerson = { id: string; name: string; place: string; listed: boolean; requests: number; outstanding: number; overdue: number };
+export const responsibleId = (b: DeskBill) => employeeKey(b.settlement!.details.employeeId);
+export function creditByPerson(cases: DeskBill[], outstanding: (b: DeskBill) => number, isOverdue: (b: DeskBill) => boolean): CreditPerson[] {
+  const people = new Map<string, CreditPerson>();
+  for (const b of cases) {
+    const s = b.settlement!, id = responsibleId(b), amount = outstanding(b);
+    if (s.kind !== 'credit') continue;
+    const p = people.get(id) ?? { id, name: id ? s.details.employeeName || 'Name not recorded' : 'No employee ID recorded', place: id ? [s.details.employeeDepartment, s.details.employeeBranch].filter(Boolean).join(' · ') : '', listed: !id || Boolean(s.details.employeeListed), requests: 0, outstanding: 0, overdue: 0 };
+    p.requests++; p.outstanding += amount; if (isOverdue(b)) p.overdue += amount;
+    people.set(id, p);
+  }
+  return [...people.values()].sort((a, b) => Number(!a.id) - Number(!b.id) || b.outstanding - a.outstanding || a.name.localeCompare(b.name));
 }
 // Settled requests: those still waiting for a receipt first, then the latest receipt.
 export const byReceipt = (a: DeskBill, b: DeskBill) => {

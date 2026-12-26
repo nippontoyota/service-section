@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { fixtureSnapshot } from './test-fixtures';
-import { byReceipt, groupCreditCases, demoApproval, normalizeApprovalRequest, arrangementApproved } from './approval';
+import { byReceipt, creditByPerson, groupCreditCases, demoApproval, normalizeApprovalRequest, arrangementApproved } from './approval';
 import { demoSettlement, normalizeSettlementRequest, payerBalance, releaseCleared } from './settlement';
 import { demoAction } from './desk-demo';
 import { approvedPdf } from './pdf/approved-copy';
@@ -153,4 +153,15 @@ test('a BP Manager approves requests made of BP bills only, and the stamp carrie
  };
  assert.equal(run(person('service_advisor_bp'),bpm),'BP Manager'); assert.equal(run(person('service_advisor_bp'),sm),'Service Manager'); assert.equal(run(person('service_advisor'),sm),'Service Manager');
  assert.throws(()=>run(person('service_advisor'),bpm),/Team Leader required/); assert.throws(()=>run(person('service_advisor_bp'),plain),/Team Leader required/);
+});
+
+test('unpaid credit is totalled per responsible employee, and the entries add up to the whole list', () => {
+ const [bill]=fixtureSnapshot().bills; let n=0;
+ const item=(owed: number, details: Record<string, unknown>, kind='credit', late=false)=>({...bill,id:'b'+ ++n,amount_paise:owed,late,settlement:{id:'s'+n,number:n,kind,details,revoked:false,created_at:'',recorded_by:null,state:'approved'}}) as unknown as typeof bill & { late: boolean };
+ const anil={employeeId:'159',employeeName:'Anil',employeeDepartment:'Service',employeeBranch:'Pala',employeeListed:true};
+ const cases=[item(100,anil),item(900,{}),item(500,{employeeId:'IMR10',employeeName:'Binu',employeeListed:false}),item(600,{...anil,employeeId:' 159 '},'credit',true),item(5000,{insurer:'X'},'insurance')];
+ const people=creditByPerson(cases,b=>b.amount_paise!,b=>(b as typeof cases[number]).late);
+ assert.deepEqual(people.map(p=>[p.id,p.name,p.requests,p.outstanding,p.overdue,p.listed]),[['159','Anil',2,700,600,true],['IMR10','Binu',1,500,0,false],['','No employee ID recorded',1,900,0,true]]);
+ assert.equal(people[0].place,'Service · Pala'); assert.equal(people.reduce((sum,p)=>sum+p.outstanding,0),2100);
+ assert.deepEqual(creditByPerson([cases[4]],b=>b.amount_paise!,()=>false),[]);
 });

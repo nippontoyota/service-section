@@ -544,6 +544,17 @@
 .sd-tl-customer li:last-child { padding-bottom: 0; }
 .sd-overdue.sd-no-receipt { margin-left: 0; }
 .sd-tl-receipts { margin: 0 0 12px; color: #9b1018; font-size: 14px; font-weight: 600; }
+.sd-credit-people { margin: 0 0 18px; padding: 14px 16px; border: 1px solid var(--sd-line); border-radius: 8px; }
+.sd-credit-people header { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; justify-content: space-between; }
+.sd-credit-people h3 { margin: 0; }
+.sd-credit-people ul { list-style: none; margin: 10px 0 0; padding: 0; }
+.sd-credit-people li + li { border-top: 1px solid var(--sd-line); }
+.sd-credit-people li button { display: flex; width: 100%; gap: 14px; justify-content: space-between; align-items: center; padding: 11px 8px; border: 0; border-radius: 6px; background: none; text-align: left; }
+.sd-credit-people li button:hover, .sd-credit-people li button[aria-pressed=true] { background: #fdecec; }
+.sd-credit-people li button > span { min-width: 0; overflow-wrap: anywhere; }
+.sd-credit-people li button > span:last-child { flex: 0 0 auto; text-align: right; }
+.sd-credit-people li small { display: block; }
+@media (max-width: 640px) { .sd-credit-people .sd-overdue { display: block; width: max-content; margin: 4px 0 0 auto; } }
 .sd-tl-more { flex: 1 0 100%; margin: 0; font-size: 12px; }
 .sd-overdue { display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 6px; background: #fdecec; color: #9b1018; }
 .sd-tl-workspace .sd-filters > label { min-width: 0; flex: 1 1 160px; }
