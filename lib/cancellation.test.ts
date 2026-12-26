@@ -5,7 +5,7 @@ import { demoAction } from "./desk-demo";
 import { demoApproval, normalizeApprovalRequest } from "./approval";
 import { demoDeclareBillGroups } from "./bill-group";
 import { cancelBlock, cancelOwner, demoCancelBill, demoKeepBill, demoReplaceBills, demoSetAccessoriesCanceller, mayCancel, normalizeReplacements, pdfAlreadySubmitted, replacedBy, replacementMatches, replaces, submittedPdfMessage, validateReplacement } from "./cancellation";
-import { cashierDailyReport, groupCustomers, indiaDate, report, type Snapshot } from "./desk";
+import { canApprove, cashierDailyReport, groupCustomers, indiaDate, isAccountType, jobTitle, report, reviewsRequests, type Snapshot } from "./desk";
 import { cashierRows, releaseCleared, sameCustomerBills, sameVehicleBills } from "./settlement";
 
 const who = (data: Snapshot, id: string) => data.staff.find(p => p.id === id)!;
@@ -112,4 +112,14 @@ test("a PDF is a duplicate only while one of its bills is live", () => {
   a.cancelled_at = new Date().toISOString(); assert.equal(pdfAlreadySubmitted(data.bills, "h"), true, "the other bill in the PDF is live");
   b.cancelled_at = a.cancelled_at; assert.equal(pdfAlreadySubmitted(data.bills, "h"), false); assert.equal(pdfAlreadySubmitted(data.bills, undefined), false);
   assert.match(submittedPdfMessage(["TXK-1", null]), /already been submitted as TXK-1\./); assert.match(submittedPdfMessage([null]), /already been submitted\. Use/);
+});
+
+test("a Service Manager and a BP Manager cancel what the matching leader cancels, and only managers approve for BP", () => {
+  const data = setup(), bill = data.bills[0], tl = who(data, "demo-tl"), bp = who(data, "demo-bp-manager");
+  data.staff.push({ ...tl, id: "sm", manager: true }, { ...bp, id: "bpm", manager: true });
+  bill.uploaded_by = "demo-advisor"; assert.ok(mayCancel(who(data, "sm"), bill, data)); assert.ok(!mayCancel(who(data, "bpm"), bill, data));
+  assert.deepEqual(["demo-tl", "sm", "demo-bp-manager", "bpm", "demo-cashier"].map(id => reviewsRequests(who(data, id))), [true, true, false, true, false]);
+  assert.ok(!canApprove(bp)); assert.ok(canApprove(who(data, "bpm")));
+  assert.deepEqual(["demo-tl", "sm", "demo-bp-manager", "bpm"].map(id => jobTitle(who(data, id))), ["Team Leader", "Service Manager", "BP Team Leader", "BP Manager"]);
+  assert.ok(isAccountType("bp_manager")); for (const bad of ["manager", "toString", null, ""]) assert.ok(!isAccountType(bad));
 });

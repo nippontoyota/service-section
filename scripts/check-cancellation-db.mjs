@@ -285,6 +285,66 @@ await check_("job cards, previews and unread files cannot be submitted; warranty
   ]) { await assert.rejects(confirm(b), message); await assert.rejects(confirm(b, { replacements: null }), message); assert.equal(await live(b), false); }
   for (const b of [await file("invoice", "Service invoice"), await file("invoice", "Service invoice", ", amount_paise=0"), await file("amc_note", "AMC service note", note), await file("warranty_note", "Warranty repair note", note), await file("invoice", "Extended warranty · Toyota", note)]) { await confirm(b); assert.equal(await live(b), true); }
 });
+await check_("a Service Manager and a BP Manager approve and cancel within their own limits", async () => {
+  const branch = (await one("insert into branches(code,name) values('CCC1','CCC1') returning id")).id;
+  const account = async (key, role) => { staff[key] = (await one("select app_staff_account($1,'create_staff',null,$6,$2,$3,$4,null,$5) id", [staff.admin, "c_" + key.toLowerCase(), key, role, branch, "scrypt$32768$8$3$" + "0".repeat(32) + "$" + "0".repeat(128)])).id; };
+  for (const [key, role] of [["cTl", "team_leader"], ["cBptl", "bp_team_leader"], ["cSm", "service_manager"], ["cBpm", "bp_manager"], ["cSa", "service_advisor"], ["cBp", "service_advisor_bp"], ["cAcc", "accessories"], ["cCash", "cashier"]]) await account(key, role);
+  const profile = key => one("select role,manager,can_approve from profiles where id=$1", [staff[key]]);
+  assert.deepEqual(await profile("cSm"), { role: "team_leader", manager: true, can_approve: true });
+  assert.deepEqual(await profile("cBpm"), { role: "bp_team_leader", manager: true, can_approve: true });
+  assert.equal((await profile("cTl")).manager, false); assert.equal((await profile("cBptl")).manager, false);
+  for (const role of ["service_manager", "bp_manager"]) await assert.rejects(account("extra_" + role, role), /already has an active account of this manager type/);
+  await assert.rejects(account("extra_tl", "team_leader"), /one_active_team_leader/);
+
+  const pending = async by => { const b = await submit(by); await credit([b]); await step(by, "submit_request", b); return b; };
+  const approval = async b => { const s = await caseOf(b); return { kind: "credit", details: s.details, entries: s.proposal }; };
+  const approve = async (who, b) => step(who, "approve_request", b, await approval(b));
+  // Any of the three settles a BP request; nobody else can, in this branch or another.
+  for (const [who, title] of [["cTl", "Team Leader"], ["cSm", "Service Manager"], ["cBpm", "BP Manager"]]) {
+    const b = await pending("cBp");
+    for (const seer of ["cTl", "cSm", "cBpm"]) assert.equal((await seen(seer, b)).settlement.state, "pending", seer);
+    for (const other of ["cBptl", "cBp", "cSa", "cCash", "tl", "tlB", "bptl", "oversight"]) await assert.rejects(approve(other, b), /required|not found/, other);
+    const stale = await caseOf(b), form = await approval(b);
+    await approve(who, b);
+    const s = await caseOf(b); assert.equal(s.state, "approved"); assert.equal(s.approved_by, staff[who]); assert.equal(s.approved_title, title);
+    for (const late of ["cTl", "cSm", "cBpm"]) { await assert.rejects(request(late, { action: "approve_request", settlementId: stale.id, revision: stale.revision, ...form }), /Request changed/); await assert.rejects(approve(late, b), /Pending request/); }
+    await step(who, "add_followup", b, { followup: { contact: "A", note: "Called" } });
+    await step("cCash", "acknowledge_request", b); await assert.rejects(step(who, "issue_receipt", b), /fully paid first/);
+    await collect([b], "cCash"); await step(who, "issue_receipt", b);
+    assert.ok((await caseOf(b)).receipt_number); assert.equal((await caseOf(b)).receipt_issued_by, staff[who]);
+  }
+  const back = await pending("cBp"); await assert.rejects(step("cBptl", "return_request", back, { reason: "no" }), /required/);
+  await step("cBpm", "return_request", back, { reason: "Wrong date" }); assert.equal((await caseOf(back)).state, "returned");
+  // The BP Manager never sees or touches another department's request; the Service Manager does.
+  for (const by of ["cSa", "cAcc"]) {
+    const b = await pending(by); assert.equal(await seen("cBpm", b), undefined);
+    await assert.rejects(approve("cBpm", b), /Request not found/); await assert.rejects(step("cBpm", "return_request", b, { reason: "x" }), /Request not found/);
+    await approve("cSm", b); assert.equal((await caseOf(b)).approved_title, "Service Manager");
+    await assert.rejects(step("cBpm", "add_followup", b, { followup: { contact: "A", note: "x" } }), /Request not found/);
+  }
+  // Cancelling follows the matching leader.
+  for (const [by, who, not] of [["cSa", "cSm", ["cBpm", "cBptl"]], ["cBp", "cBpm", ["cSm", "cTl"]], ["cBp", "cBptl", ["cSm"]]]) {
+    const b = await submit(by); for (const other of not) await assert.rejects(cancel(other, b), /cancels this one|can cancel this/, other + " " + by);
+    await cancel(who, b); assert.equal((await row(b)).cancelled_by, staff[who]);
+  }
+  const acc = await submit("cAcc"); for (const who of ["cSm", "cBpm"]) await assert.rejects(cancel(who, acc), /accessories person/);
+  const mixed = await submit("cBp", { customer: "CMIX" }); await submit("cSa", { customer: "CMIX", amount: 5000 });
+  await assert.rejects(cancel("cBpm", mixed), /Only the approving Team Leader/); await cancel("cSm", mixed);
+  // Follow-up names and the employee list: the manager needs both, the BP Team Leader's view is unchanged.
+  const names = async who => (await snapshot(who)).staff.map(p => p.id);
+  assert.ok((await names("cBpm")).includes(staff.cSa)); assert.ok(!(await names("cBptl")).includes(staff.cSa));
+  assert.equal((await one("select app_find_employee($1,'159') e", [staff.cBpm])).e.name, "Listed Person"); await assert.rejects(db.query("select app_find_employee($1,'159')", [staff.cBptl]), /required/);
+  // Changing the account type gives and takes the power, and an oversight account becomes an approver.
+  const change = (key, role) => db.query("select app_staff_account(actor=>$1,operation=>'change_role',target=>$2,role_name=>$3,branch_id=>null)", [staff.admin, staff[key], role]);
+  const last = await pending("cBp"); await change("cBpm", "bp_team_leader"); assert.equal((await profile("cBpm")).manager, false);
+  await assert.rejects(approve("cBpm", last), /required/); await change("cBpm", "bp_manager"); await approve("cBpm", last);
+  await change("cSm", "cashier"); assert.deepEqual(await profile("cSm"), { role: "cashier", manager: false, can_approve: true });
+  await db.query("select app_staff_account(actor=>$1,operation=>'toggle_staff',target=>$2,enabled=>false,branch_id=>null)", [staff.admin, staff.cBpm]); await account("cBpm2", "bp_manager");
+  await assert.rejects(db.query("select app_staff_account(actor=>$1,operation=>'toggle_staff',target=>$2,enabled=>true,branch_id=>null)", [staff.admin, staff.cBpm]), /already has an active account/);
+  // The service manager's slot does not take the Team Leader's, so a second oversight account can still be promoted.
+  await db.query("update profiles set can_approve=false where id=$1", [staff.cTl]); await change("cTl", "service_manager"); assert.deepEqual(await profile("cTl"), { role: "team_leader", manager: true, can_approve: true });
+  await assert.rejects(db.query("update profiles set manager=true where id=$1", [staff.cSa]), /profiles_manager_role/);
+});
 await check_("no function in the schema is open to the public API key", async () => {
   const open = (await db.query(`select p.oid::regprocedure::text f from pg_proc p where p.pronamespace='public'::regnamespace
     and not exists(select 1 from pg_depend d where d.objid=p.oid and d.deptype='e')

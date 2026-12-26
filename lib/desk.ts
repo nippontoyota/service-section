@@ -2,8 +2,16 @@ export type Role = "cashier" | "service_advisor" | "super_admin" | "security" | 
 export type Branch = { id: string; code: string; name: string };
 // Every Team Leader approves by default -- can_approve only turns false for a branch that
 // deliberately runs multiple Team Leaders with just one of them holding approval power.
-export type Staff = { id: string; staff_id: string; full_name: string; role: Role; active: boolean; must_change_password: boolean; branch_id: string | null; can_approve?: boolean; can_cancel_accessories?: boolean };
-export const canApprove = (staff: Staff) => staff.can_approve !== false;
+export type Staff = { id: string; staff_id: string; full_name: string; role: Role; active: boolean; must_change_password: boolean; branch_id: string | null; can_approve?: boolean; can_cancel_accessories?: boolean; manager?: boolean };
+// A Service Manager is a Team Leader account with manager set, and a BP Manager is a BP Team
+// Leader account with it set. A BP Team Leader without it never approves.
+export const canApprove = (staff: Staff) => staff.role === "bp_team_leader" ? staff.manager === true : staff.can_approve !== false;
+export const reviewsRequests = (staff: Staff) => staff.role === "team_leader" || (staff.role === "bp_team_leader" && staff.manager === true);
+export type AccountType = Role | "service_manager" | "bp_manager";
+export const accountTypeLabels: Record<AccountType, string> = { service_advisor: "Service advisor", service_advisor_bp: "Service advisor BP", accessories: "Accessories", counter_sale: "Counter sale", cashier: "Cashier", super_admin: "Super admin", security: "Security", team_leader: "Team Leader", service_manager: "Service Manager", bp_team_leader: "BP Team Leader", bp_manager: "BP Manager", accounts_head: "Accounts head" };
+export const isAccountType = (value: unknown): value is AccountType => typeof value === "string" && Object.hasOwn(accountTypeLabels, value);
+export const accountType = (staff: Staff): AccountType => !staff.manager ? staff.role : staff.role === "bp_team_leader" ? "bp_manager" : "service_manager";
+export const jobTitle = (staff: Staff) => accountTypeLabels[accountType(staff)];
 // Roles that upload bills, own drafts, and can raise their own credit/insurance requests.
 export const uploaderRoles: Role[] = ["service_advisor", "accessories", "counter_sale", "service_advisor_bp"];
 export const isUploaderRole = (role?: Role | string | null) => uploaderRoles.includes(role as Role);

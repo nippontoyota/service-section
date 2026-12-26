@@ -8,7 +8,7 @@ export type SettlementDetails = {
   approvedBy?: string; approvedOn?: string; dueDate?: string; remarks?: string;
   followup1?: string; followup2?: string;
 };
-export type Settlement = { state?: ApprovalState; revision?: number; advisor_name?: string; approved_name?: string; approved_by?: string; approved_at?: string; acknowledged_at?: string; return_reason?: string; proposal?: ApprovalEntry[]; followups?: Followup[]; submitted_snapshot?: unknown; approved_snapshot?: unknown; id: string; number: number; kind: "insurance" | "credit"; details: SettlementDetails; revoked: boolean; created_at: string; recorded_by: string | null; receipt_number?: number | null; receipt_issued_at?: string | null; receipt_issued_by?: string | null };
+export type Settlement = { state?: ApprovalState; revision?: number; advisor_name?: string; approved_name?: string; approved_title?: string | null; approved_by?: string; approved_at?: string; acknowledged_at?: string; return_reason?: string; proposal?: ApprovalEntry[]; followups?: Followup[]; submitted_snapshot?: unknown; approved_snapshot?: unknown; id: string; number: number; kind: "insurance" | "credit"; details: SettlementDetails; revoked: boolean; created_at: string; recorded_by: string | null; receipt_number?: number | null; receipt_issued_at?: string | null; receipt_issued_by?: string | null };
 // method/transactionId travel per entry (per payment line), not once for the whole
 // batch, so one bill's payment can be split across several methods in one submission.
 export type SettlementEntry = { billId: string; amountPaise: number; method: string; transactionId: string | null; customerSharePaise?: number };

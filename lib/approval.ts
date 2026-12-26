@@ -1,4 +1,4 @@
-import { balance, collected, customerKey, indiaDate, isCancelled, isSupportingNote, isUploaderRole, type DeskBill, type Snapshot, type Staff } from './desk';
+import { balance, canApprove, collected, customerKey, indiaDate, isCancelled, isSupportingNote, isUploaderRole, jobTitle, reviewsRequests, type DeskBill, type Snapshot, type Staff } from './desk';
 import { demoResponsible, employeeProblem } from './employees';
 import { payerCollected, vehicleKey, type Settlement, type SettlementDetails } from './settlement';
 
@@ -91,6 +91,8 @@ export function demoApproval(snapshot: Snapshot, actor: Staff, r: ApprovalReques
   const next = structuredClone(snapshot), now = new Date().toISOString();
   let bills = next.bills.filter(b => r.settlementId && b.settlement?.id === r.settlementId);
   let s = bills[0]?.settlement;
+  // Mirrors app_approval_action: a BP Manager approves only requests made of BP bills.
+  const approver = reviewsRequests(actor) && canApprove(actor) && (actor.role === 'team_leader' || bills.every(b => next.staff.find(p => p.id === b.uploaded_by)?.role === 'service_advisor_bp'));
   if (r.action === 'set_bill_route') {
     const b = next.bills.find(b => b.id === r.target);
     if (!isUploaderRole(actor.role) || !b || b.uploaded_by !== actor.id || b.uploads?.confirmed_at || b.settlement) throw new Error('Only your unsubmitted ordinary bill can be classified');
@@ -115,28 +117,28 @@ export function demoApproval(snapshot: Snapshot, actor: Staff, r: ApprovalReques
       s = { id: r.settlementId || r.requestId, number: s?.number || Math.max(0, ...next.bills.map(b => b.settlement?.number || 0)) + 1, kind: r.kind!, details: r.kind === 'credit' ? { ...r.details, ...demoResponsible(r.details) } : r.details, revoked: false,
         created_at: s?.created_at || now, recorded_by: actor.id, advisor_name: actor.full_name, state: 'draft', revision: (s?.revision || 0) + 1, proposal: r.entries, followups: s?.followups || [] };
     } else if (r.action === 'approve_request') {
-      if (actor.role !== 'team_leader' || approvalState(s!) !== 'pending') throw new Error('Pending request and Team Leader required');
+      if (!approver || approvalState(s!) !== 'pending') throw new Error('Pending request and Team Leader required');
       if (r.kind !== s!.kind || r.entries.length !== bills.length || r.entries.some(e => !bills.some(b => b.id === e.billId))) throw new Error('Request bill selection is locked');
       s!.details = { ...r.details, responsibleStaff: next.staff.find(p => p.id === r.details.responsibleStaffId)?.full_name, ...(s!.kind === 'credit' ? demoResponsible(r.details, s!.details) : {}) }; s!.proposal = r.entries;
       validateApproval(s!, bills, next.payments);
-      s!.state = 'approved'; s!.approved_name = actor.full_name; s!.approved_by = actor.id; s!.approved_at = now;
+      s!.state = 'approved'; s!.approved_name = actor.full_name; s!.approved_title = jobTitle(actor); s!.approved_by = actor.id; s!.approved_at = now;
       s!.approved_snapshot = { details: structuredClone(s!.details), entries: structuredClone(r.entries), bills: bills.map(b => ({ id: b.id, customer_name: b.customer_name, invoice_reference: b.invoice_reference, amount_paise: b.amount_paise })) };
       for (const b of bills) { const e = r.entries.find(e => e.billId === b.id)!; b.customer_share_paise = s!.kind === 'insurance' ? b.amount_paise! - e.insurerPaise! : null; b.credit_limit_paise = s!.kind === 'credit' ? e.creditPaise : null; }
     } else if (r.action === 'submit_request') {
       if (!isUploaderRole(actor.role) || s!.recorded_by !== actor.id || !['draft', 'returned'].includes(approvalState(s!)) || bills.some(b => !b.uploads?.confirmed_at)) throw new Error('Submit the advisor uploads first');
       validateApproval(s!, bills, next.payments); s!.state = 'pending'; s!.submitted_snapshot = { details: structuredClone(s!.details), entries: structuredClone(s!.proposal) };
     } else if (r.action === 'return_request') {
-      if (actor.role !== 'team_leader' || approvalState(s!) !== 'pending') throw new Error('Pending request and Team Leader required');
+      if (!approver || approvalState(s!) !== 'pending') throw new Error('Pending request and Team Leader required');
       s!.state = 'returned'; s!.return_reason = r.reason;
     } else if (r.action === 'acknowledge_request') {
       if (actor.role !== 'cashier' || !arrangementApproved(s)) throw new Error('TL approval and cashier required');
       s!.acknowledged_at ||= now;
       for (const b of bills) { b.approval_status = 'approved'; b.approved_by ||= actor.id; b.approved_at ||= now; }
     } else if (r.action === 'add_followup') {
-      if (actor.role !== 'team_leader' || !['approved', 'legacy_approved'].includes(approvalState(s!))) throw new Error('Approved case and Team Leader required');
+      if (!approver || !['approved', 'legacy_approved'].includes(approvalState(s!))) throw new Error('Approved case and Team Leader required');
       s!.followups = [...(s!.followups || []), { ...r.followup, id: r.requestId, actorName: actor.full_name, createdAt: now }];
     } else if (r.action === 'issue_receipt') {
-      if (actor.role !== 'team_leader' || !arrangementApproved(s) || s!.revoked) throw new Error('Approved case and Team Leader required');
+      if (!approver || !arrangementApproved(s) || s!.revoked) throw new Error('Approved case and Team Leader required');
       if (!settlementFullyPaid(bills, next.payments)) throw new Error('Every bill in this case must be fully paid first');
       if (!s!.receipt_number) { s!.receipt_number = Math.max(0, ...next.bills.map(b => b.settlement?.receipt_number || 0)) + 1; s!.receipt_issued_at = now; s!.receipt_issued_by = actor.id; }
     }

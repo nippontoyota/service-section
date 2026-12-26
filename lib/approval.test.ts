@@ -138,3 +138,19 @@ test('settled requests without a receipt come first, then the latest receipt', (
   assert.deepEqual(numbers([one(9, 30), one(5, 3, 'A'), one(4, null, 'A')]), [[4, 5], [9]], 'a customer still owed a receipt goes to the top as one card');
   assert.deepEqual(numbers([one(9, 30), one(5, 3, 'A'), one(4, 31, 'A')]), [[4, 5], [9]], 'otherwise the card sits by its latest receipt');
 });
+
+test('a BP Manager approves requests made of BP bills only, and the stamp carries their title', () => {
+ const base=fixtureSnapshot(); base.payments=[]; base.bills=[{...base.bills[0],approval_status:'pending',approved_by:null,approved_at:null}];
+ const person=(role: string)=>base.staff.find(p=>p.role===role)!;
+ const plain=person('bp_team_leader'), bpm={...plain,id:'bpm',full_name:'BP Head',manager:true}, sm={...person('team_leader'),id:'sm',full_name:'Service Head',manager:true};
+ base.staff.push(bpm,sm);
+ const run=(uploader: typeof plain, approver: typeof plain)=>{
+  let data=structuredClone(base); data.bills[0].uploaded_by=uploader.id; const id=data.bills[0].id;
+  const details={insurer:'Insurance Ltd',contactPerson:'Desk',contactNumber:'+919876543210',responsibleStaffId:uploader.id,dueDate:'2099-12-01'}, entries=[{billId:id,insurerPaise:1800000}];
+  const act=(actor: typeof plain, action: string, extra: Record<string, unknown>={})=>{ const s=data.bills[0].settlement; data=demoApproval(data,actor,normalizeApprovalRequest({action,requestId:crypto.randomUUID(),settlementId:s?.id,revision:s?.revision,...extra})); };
+  act(uploader,'save_request',{kind:'insurance',details,entries}); act(uploader,'submit_request'); act(approver,'approve_request',{kind:'insurance',details,entries});
+  return data.bills[0].settlement!.approved_title;
+ };
+ assert.equal(run(person('service_advisor_bp'),bpm),'BP Manager'); assert.equal(run(person('service_advisor_bp'),sm),'Service Manager'); assert.equal(run(person('service_advisor'),sm),'Service Manager');
+ assert.throws(()=>run(person('service_advisor'),bpm),/Team Leader required/); assert.throws(()=>run(person('service_advisor_bp'),plain),/Team Leader required/);
+});

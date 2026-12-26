@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { AuthenticationError, requireStaff, startSession } from "@/lib/supabase-server";
 import { hashPassword } from "@/lib/password";
 import { loadDesk } from "@/lib/desk-session";
-import { isUploaderRole, paymentMethod, transactionId } from "@/lib/desk";
+import { isAccountType, isUploaderRole, paymentMethod, reviewsRequests, transactionId } from "@/lib/desk";
 import { approvalActions, normalizeApprovalRequest } from "@/lib/approval";
 import { normalizeSettlementRequest } from "@/lib/settlement";
 import { cancelsAccessories } from "@/lib/cancellation";
@@ -23,7 +23,9 @@ export async function POST(request: Request) {
     if (body.action === "password") {
       if (typeof body.password !== "string" || body.password.length < 12 || body.password.length > 128) throw new Error("Use a password between 12 and 128 characters");
       const passwordHash = await hashPassword(body.password);
-      const { error } = await service.rpc("app_staff_account", { actor: user.id, operation: "password", new_hash: passwordHash });
+      // branch_id is always sent: an older version of this function without it is still in the
+      // database, and a call that fits both is refused.
+      const { error } = await service.rpc("app_staff_account", { actor: user.id, operation: "password", new_hash: passwordHash, branch_id: null });
       if (error) throw error;
       const response = json({ ok: true });
       await startSession(response, user.id, passwordHash);
@@ -33,7 +35,7 @@ export async function POST(request: Request) {
       const { error } = await service.rpc("app_approval_action", { staff: user.id, request_id: payload.requestId, payload });
       if (error) throw new Error(error.code === "PGRST202" ? "Apply the Team Leader migration before using this workflow." : error.message);
     } else if (body.action === "find_employee") {
-      if (!isUploaderRole(profile.role) && profile.role !== "team_leader") throw new Error("Advisor or Team Leader role required");
+      if (!isUploaderRole(profile.role) && !reviewsRequests(profile)) throw new Error("Advisor or Team Leader role required");
       if (typeof body.employeeId !== "string" || body.employeeId.length > 40) throw new Error("Employee ID required");
       const { data, error } = await service.rpc("app_find_employee", { staff: user.id, employee_id: body.employeeId });
       if (error) throw new Error("The employee list could not be checked");
@@ -113,16 +115,16 @@ export async function POST(request: Request) {
         if (error) throw new Error(error.code === "PGRST202" ? "Account deletion requires the latest database migration. Ask your administrator to apply it." : error.message);
       } else if (body.action === "toggle_staff") {
         if (typeof body.active !== "boolean") throw new Error("Account status required");
-        const { error } = await service.rpc("app_staff_account", { actor: user.id, operation: body.action, target: body.target, enabled: body.active });
+        const { error } = await service.rpc("app_staff_account", { actor: user.id, operation: body.action, target: body.target, enabled: body.active, branch_id: null });
         if (error) throw error;
       } else if (body.action === "change_role") {
-        if (!["cashier","service_advisor","service_advisor_bp","accessories","counter_sale","super_admin","security","team_leader","accounts_head","bp_team_leader"].includes(body.role)) throw new Error("Valid role required");
-        const { error } = await service.rpc("app_staff_account", { actor: user.id, operation: body.action, target: body.target, role_name: body.role });
+        if (!isAccountType(body.role)) throw new Error("Valid role required");
+        const { error } = await service.rpc("app_staff_account", { actor: user.id, operation: body.action, target: body.target, role_name: body.role, branch_id: null });
         if (error) throw error;
       } else {
         const temporaryPassword = body.action === "reset_staff" ? randomBytes(18).toString("base64url") + "!a9" : undefined;
         if (body.action === "create_staff") {
-          if (!/^[a-z0-9_]{3,40}$/.test(body.staffId ?? "") || !["cashier","service_advisor","service_advisor_bp","accessories","counter_sale","super_admin","security","team_leader","accounts_head","bp_team_leader"].includes(body.role) || typeof body.fullName !== "string" || !body.fullName.trim() || body.fullName.length > 100) throw new Error("Valid user ID, name and role required");
+          if (!/^[a-z0-9_]{3,40}$/.test(body.staffId ?? "") || !isAccountType(body.role) || typeof body.fullName !== "string" || !body.fullName.trim() || body.fullName.length > 100) throw new Error("Valid user ID, name and role required");
         }
         const passwordHash = await hashPassword(temporaryPassword ?? body.password, body.action === "create_staff" ? 8 : 128);
         const { error } = await service.rpc("app_staff_account", {

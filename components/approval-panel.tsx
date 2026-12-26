@@ -1,6 +1,6 @@
 "use client";
 import { useRef, useState } from 'react';
-import { balance, canApprove, collected, customerKey, indiaDate, isCancelled, isUploaderRole, money, type DeskBill, type Snapshot, type Staff } from '@/lib/desk';
+import { balance, canApprove, collected, customerKey, indiaDate, isCancelled, isUploaderRole, money, reviewsRequests, type DeskBill, type Snapshot, type Staff } from '@/lib/desk';
 import { approvalState, arrangementApproved, byReceipt, groupCreditCases, settlementFullyPaid, type ApprovalEntry } from '@/lib/approval';
 import { employeeKey, employeeProblem, findDemoEmployee, looksLikeLogin, type Employee } from '@/lib/employees';
 import { payerBalance, rupees, vehicleKey, type SettlementDetails } from '@/lib/settlement';
@@ -9,6 +9,7 @@ type Submit = (body: { action: string; [key: string]: unknown }) => Promise<bool
 const dateTime = (value: string) => new Date(value).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' });
 export function ApprovalPanel({ bill, snapshot, actor, busy, onSubmit, demo = false, initialKind, formOnly = false, onSaved, onViewBill }: { bill: DeskBill; snapshot: Snapshot; actor: Staff; busy: boolean; onSubmit: Submit; demo?: boolean; initialKind?: 'insurance' | 'credit'; formOnly?: boolean; onSaved?: () => void; onViewBill?: (bill: DeskBill) => void }) {
   const s = bill.settlement, state = s ? approvalState(s) : undefined;
+  const reviewer = reviewsRequests(actor);
   const kind = initialKind || s?.kind || bill.payment_route || 'ordinary';
   // Extended warranty claims are billed to the manufacturer (Toyota/Assurant),
   // not the customer, so they need the insurance route with no customer share
@@ -73,7 +74,7 @@ export function ApprovalPanel({ bill, snapshot, actor, busy, onSubmit, demo = fa
   const [error, setError] = useState('');
   const [followup, setFollowup] = useState({ contact: s?.details.contactPerson || '', note: '', promisedDate: '', nextDate: '' });
   const request = useRef({ fingerprint: '', id: '' });
-  const editable = isUploaderRole(actor.role) ? !s || ['draft', 'returned', 'revoked'].includes(state!) : actor.role === 'team_leader' && canApprove(actor) && state === 'pending' && editingTerms;
+  const editable = isUploaderRole(actor.role) ? !s || ['draft', 'returned', 'revoked'].includes(state!) : reviewer && canApprove(actor) && state === 'pending' && editingTerms;
   const change = (key: keyof SettlementDetails, value: string) => setDetails(d => ({ ...d, [key]: value }));
   async function send(action: string) {
     setError('');
@@ -82,7 +83,7 @@ export function ApprovalPanel({ bill, snapshot, actor, busy, onSubmit, demo = fa
       if (editing && kind === 'credit') {
         if (employeeCheck === 'checking') throw new Error('Checking the employee ID. Try again in a moment.');
         const problem = employeeProblem(details);
-        if (problem) throw new Error(problem + (actor.role === 'team_leader' && !editingTerms ? '. Choose Edit to add it, or reject the request.' : '.'));
+        if (problem) throw new Error(problem + (reviewer && !editingTerms ? '. Choose Edit to add it, or reject the request.' : '.'));
       }
       const entries: ApprovalEntry[] = editing ? related.filter(b => selected.includes(b.id)).map(b => {
         const amount = rupees(amountFor(b));
@@ -98,15 +99,15 @@ export function ApprovalPanel({ bill, snapshot, actor, busy, onSubmit, demo = fa
   if (kind === 'ordinary' || (!s && !isUploaderRole(actor.role))) return null;
   return <section className={"sd-approval-sheet" + (formOnly ? " sd-approval-form-only" : "")}>
     <header className="sd-section-heading"><div><span className="sd-eyebrow">{s ? `REQUEST ${String(s.number).padStart(5, '0')}` : 'PAYMENT ROUTE'}</span><h3>{kind === 'insurance' ? 'Insurance approval' : 'Credit form – service'}</h3></div>{s && <span className="sd-status">{state?.replaceAll('_', ' ')}</span>}</header>
-    {s?.approved_name && <div className={'sd-verified-stamp' + (s.revoked ? ' is-revoked' : '')}><strong>{s.revoked ? 'APPROVAL REVOKED' : 'VERIFIED'}</strong><span>Signed by {s.approved_name}</span><small>Team Leader · {dateTime(s.approved_at!)} · Request {String(s.number).padStart(5, '0')}</small></div>}
+    {s?.approved_name && <div className={'sd-verified-stamp' + (s.revoked ? ' is-revoked' : '')}><strong>{s.revoked ? 'APPROVAL REVOKED' : 'VERIFIED'}</strong><span>Signed by {s.approved_name}</span><small>{s.approved_title || 'Team Leader'} · {dateTime(s.approved_at!)} · Request {String(s.number).padStart(5, '0')}</small></div>}
     {state === 'legacy_approved' && <p className="sd-muted">Legacy approval retained. No Team Leader signature was recorded.</p>}
-    {state === 'pending' && actor.role !== 'team_leader' && <p className="sd-alert">Awaiting the branch Team Leader. Cashier collection and release are blocked.</p>}
+    {state === 'pending' && !reviewer && <p className="sd-alert">Waiting for approval. Cashier collection and release are blocked.</p>}
     {state === 'returned' && <p className="sd-warning">Returned: {s?.return_reason}</p>}
     {!snapshot.staff.some(p => p.role === 'team_leader' && p.active && !p.must_change_password) && isUploaderRole(actor.role) && <p className="sd-warning">The administrator must set up an active Team Leader. Requests will remain pending until then.</p>}
-    <dl className={"sd-form-details" + (actor.role === 'team_leader' ? ' sd-print-only' : '')}><div><dt>Customer / ID</dt><dd>{bill.customer_name} · {bill.customer_reference || '—'}</dd></div><div><dt>Customer contact</dt><dd>{bill.customer_phone || bill.field_confidence?.document?.customerPhone || "Not recorded"}</dd></div><div><dt>Vehicle / VIN</dt><dd>{bill.vehicle_no_display} · {bill.vin || '—'}</dd></div><div><dt>Submitted by</dt><dd>{s?.advisor_name || snapshot.staff.find(p => p.id === bill.uploaded_by)?.full_name || actor.full_name}</dd></div><div><dt>Prepared</dt><dd>{s ? dateTime(s.created_at) : indiaDate()}</dd></div></dl>
-    {editable ? <form onSubmit={e => { e.preventDefault(); void send(actor.role === 'team_leader' ? 'approve_request' : 'save_request'); }}>
+    <dl className={"sd-form-details" + (reviewer ? ' sd-print-only' : '')}><div><dt>Customer / ID</dt><dd>{bill.customer_name} · {bill.customer_reference || '—'}</dd></div><div><dt>Customer contact</dt><dd>{bill.customer_phone || bill.field_confidence?.document?.customerPhone || "Not recorded"}</dd></div><div><dt>Vehicle / VIN</dt><dd>{bill.vehicle_no_display} · {bill.vin || '—'}</dd></div><div><dt>Submitted by</dt><dd>{s?.advisor_name || snapshot.staff.find(p => p.id === bill.uploaded_by)?.full_name || actor.full_name}</dd></div><div><dt>Prepared</dt><dd>{s ? dateTime(s.created_at) : indiaDate()}</dd></div></dl>
+    {editable ? <form onSubmit={e => { e.preventDefault(); void send(reviewer ? 'approve_request' : 'save_request'); }}>
       <>
-        <p>{actor.role === 'team_leader' ? 'Review and correct the terms below. Your approval records the final version.' : 'Save this form before submitting the upload. Amounts shown here are requests, not money received.'}</p>
+        <p>{reviewer ? 'Review and correct the terms below. Your approval records the final version.' : 'Save this form before submitting the upload. Amounts shown here are requests, not money received.'}</p>
         <div className="sd-settlement-fields">
           {kind === 'insurance' && <label>Insurer<input maxLength={200} value={details.insurer || ''} disabled={busy} onChange={e => change('insurer', e.target.value)}/></label>}
           <label>{kind === 'insurance' ? 'Insurer contact person' : 'Customer contact person'}<input maxLength={200} value={details.contactPerson || ''} disabled={busy} onChange={e => change('contactPerson', e.target.value)}/></label>
@@ -147,26 +148,26 @@ export function ApprovalPanel({ bill, snapshot, actor, busy, onSubmit, demo = fa
         {isUploaderRole(actor.role) && s && !s.revoked && selected.length < related.length && <p className="sd-warning">Saving takes the unticked bill{related.length - selected.length === 1 ? '' : 's'} off this request. A bill you already submitted then becomes an ordinary cash bill.</p>}
         <label>Reason / remarks<textarea maxLength={1000} value={details.remarks || ''} disabled={busy} onChange={e => change('remarks', e.target.value)}/></label>
       </>
-      <button className="sd-primary sd-no-print" disabled={busy || !selected.length}>{actor.role === 'team_leader' ? 'Approve final terms' : 'Save request draft'}</button>
+      <button className="sd-primary sd-no-print" disabled={busy || !selected.length}>{reviewer ? 'Approve final terms' : 'Save request draft'}</button>
     </form> : s && <>
       {s.details.employeeId && <div className="sd-employee-summary"><span>Responsible for the money</span><strong>{s.details.employeeName}</strong><small>Employee ID {s.details.employeeId}{[s.details.employeeDepartment, s.details.employeeBranch].filter(Boolean).map(v => ' · ' + v).join('')}</small>{!s.details.employeeListed && <p className="sd-warning">Not in employee list, please check</p>}</div>}
       <dl className="sd-form-details">{[['Insurer', s.details.insurer], ['Contact person', s.details.contactPerson], ['Contact number', s.details.contactNumber], ['Advisor following up', s.details.responsibleStaff], ['Due date', s.details.dueDate], ['Remarks', s.details.remarks]].filter(([, value]) => value).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
       <div className="sd-request-amounts">{related.map(b => <article key={b.id}><div><strong>{b.invoice_reference}</strong><small>{b.job_card_reference || '—'} · {b.invoice_date}</small></div><div><small>Bill total</small><strong>{money(b.amount_paise)}</strong></div><div><small>{s.kind === 'insurance' ? 'Customer pays' : 'Credit allowed'}</small><strong>{money(s.kind === 'insurance' ? (b.amount_paise || 0) - (s.proposal?.find(e => e.billId === b.id)?.insurerPaise ?? (b.amount_paise || 0) - (b.customer_share_paise || 0)) : s.proposal?.find(e => e.billId === b.id)?.creditPaise ?? b.credit_limit_paise ?? 0)}</strong></div>{related.length > 1 && onViewBill && <button aria-label={`View bill ${b.invoice_reference}`} onClick={() => onViewBill(b)}>View bill</button>}</article>)}</div>
     </>}
     {isUploaderRole(actor.role) && s && ['draft', 'returned'].includes(state!) && related.every(b => b.uploads?.confirmed_at) && <button disabled={busy} className="sd-primary sd-no-print" onClick={() => void send('submit_request')}>Submit saved draft to TL</button>}
-    {actor.role === 'team_leader' && !canApprove(actor) && state === 'pending' && <p className="sd-muted sd-no-print">You have oversight access only -- this branch&apos;s other Team Leader account approves requests.</p>}
-    {actor.role === 'team_leader' && canApprove(actor) && state === 'pending' && <div className="sd-no-print">
+    {reviewer && !canApprove(actor) && state === 'pending' && <p className="sd-muted sd-no-print">You have oversight access only -- this branch&apos;s other Team Leader account approves requests.</p>}
+    {reviewer && canApprove(actor) && state === 'pending' && <div className="sd-no-print">
       <div className="sd-actions">{editingTerms ? <button disabled={busy} onClick={() => { setDetails({ ...s?.details }); setAmounts(savedAmounts); setLiabilityMode({}); setApprovedAmount({}); setEditingTerms(false); }}>Cancel edit</button> : <><button className="sd-primary" disabled={busy || rejecting} onClick={() => void send('approve_request')}>Approve</button><button disabled={busy} onClick={() => { setEditingTerms(true); setRejecting(false); }}>Edit</button></>}<button disabled={busy} onClick={() => setRejecting(v => !v)}>{rejecting ? 'Cancel rejection' : 'Reject'}</button></div>
       {rejecting && <div className="sd-rejection"><label>Rejection reason<textarea maxLength={1000} disabled={busy} value={reason} onChange={e => setReason(e.target.value)}/></label><small>This sends the request back to the advisor for correction.</small><button disabled={busy || !reason.trim()} onClick={() => void send('return_request')}>Reject and return</button></div>}
     </div>}
     {actor.role === 'cashier' && state === 'approved' && !s?.acknowledged_at && <button className="sd-primary sd-no-print" disabled={busy} onClick={() => void send('acknowledge_request')}>Accept TL-approved terms</button>}
     {s && !formOnly && arrangementApproved(s) && !s.revoked && (s.receipt_number
       ? <p className="sd-verified-stamp"><strong>RECEIPT ISSUED</strong><span>No. {String(s.receipt_number).padStart(5, '0')}</span><small>{dateTime(s.receipt_issued_at!)}</small></p>
-      : actor.role === 'team_leader' && canApprove(actor) && settlementFullyPaid(related, snapshot.payments) && <button className="sd-primary sd-no-print" disabled={busy} onClick={() => void send('issue_receipt')}>Confirm paid &amp; issue receipt</button>)}
+      : reviewer && canApprove(actor) && settlementFullyPaid(related, snapshot.payments) && <button className="sd-primary sd-no-print" disabled={busy} onClick={() => void send('issue_receipt')}>Confirm paid &amp; issue receipt</button>)}
     {s && !formOnly && <div className="sd-actions sd-no-print"><button onClick={() => window.print()}>Print form</button>{s.kind === 'insurance' && s.approved_name && !demo && <a className="sd-secondary" target="_blank" rel="noreferrer" href={`/api/bills/${bill.id}/approved-pdf`}>View stamped insurer bill PDF</a>}{actor.role === 'super_admin' && !s.revoked && <button className="sd-danger" disabled={busy} onClick={() => { const reason = window.prompt('Reason for revoking this approval'); if (reason?.trim()) void onSubmit({ action: 'revoke_settlement', requestId: crypto.randomUUID(), settlementId: s.id, entries: [], payer: 'customer', details: { remarks: reason } }); }}>Revoke approval</button>}</div>}
     {s && !formOnly && arrangementApproved(s) && <section className="sd-followups"><h4>Payment follow-up</h4><p>{s.kind === 'insurance' ? 'Insurer' : 'Customer'} outstanding: <strong>{money(related.reduce((sum, b) => sum + (payerBalance(b, snapshot.payments, s.kind === 'insurance' ? 'insurer' : 'customer') || 0), 0))}</strong></p>
       {(s.followups || []).map(f => <article className="sd-audit-row" key={f.id}><div><strong>{f.contact} · {f.actorName}</strong><p>{f.note}</p><small>{dateTime(f.createdAt)}{f.promisedDate && ` · Promised ${f.promisedDate}`}{f.nextDate && ` · Next follow-up ${f.nextDate}`}</small></div></article>)}
-      {actor.role === 'team_leader' && canApprove(actor) && arrangementApproved(s) && <form className="sd-no-print" onSubmit={e => { e.preventDefault(); void send('add_followup'); }}><div className="sd-settlement-fields"><label>Person contacted<input required maxLength={200} disabled={busy} value={followup.contact} onChange={e => setFollowup(f => ({ ...f, contact: e.target.value }))}/></label><label>Promised payment date<input type="date" disabled={busy} value={followup.promisedDate} onChange={e => setFollowup(f => ({ ...f, promisedDate: e.target.value }))}/></label><label>Next follow-up<input type="date" disabled={busy} value={followup.nextDate} onChange={e => setFollowup(f => ({ ...f, nextDate: e.target.value }))}/></label></div><label>Follow-up note<textarea required maxLength={1000} disabled={busy} value={followup.note} onChange={e => setFollowup(f => ({ ...f, note: e.target.value }))}/></label><button disabled={busy}>Add follow-up</button></form>}
+      {reviewer && canApprove(actor) && arrangementApproved(s) && <form className="sd-no-print" onSubmit={e => { e.preventDefault(); void send('add_followup'); }}><div className="sd-settlement-fields"><label>Person contacted<input required maxLength={200} disabled={busy} value={followup.contact} onChange={e => setFollowup(f => ({ ...f, contact: e.target.value }))}/></label><label>Promised payment date<input type="date" disabled={busy} value={followup.promisedDate} onChange={e => setFollowup(f => ({ ...f, promisedDate: e.target.value }))}/></label><label>Next follow-up<input type="date" disabled={busy} value={followup.nextDate} onChange={e => setFollowup(f => ({ ...f, nextDate: e.target.value }))}/></label></div><label>Follow-up note<textarea required maxLength={1000} disabled={busy} value={followup.note} onChange={e => setFollowup(f => ({ ...f, note: e.target.value }))}/></label><button disabled={busy}>Add follow-up</button></form>}
     </section>}
     {error && <p role="alert" className="sd-warning">{error}</p>}
   </section>;
