@@ -367,4 +367,43 @@ await check_("only the server can call these functions", async () => {
     for (const role of ["anon", "authenticated"]) assert.equal((await one("select has_function_privilege($1,$2,'execute') p", [role, f])).p, false, role + " " + f);
   assert.equal((await one("select has_function_privilege('service_role','app_cancel_bill(uuid,uuid,text)','execute') p")).p, true);
 });
+await check_("a BP Manager who also bills has one login, and approves and cancels their own BP bills", async () => {
+  const branch = (await one("insert into branches(code,name) values('DDD1','DDD1') returning id")).id, hash = "scrypt$32768$8$3$" + "0".repeat(32) + "$" + "0".repeat(128);
+  for (const [key, role] of [["dTl", "team_leader"], ["dBpm", "bp_manager"], ["dBptl", "bp_team_leader"], ["dSa", "service_advisor"], ["dCash", "cashier"]]) staff[key] = (await one("select app_staff_account($1,'create_staff',null,$6,$2,$3,$4,null,$5) id", [staff.admin, "d_" + key.toLowerCase(), key, role, branch, hash])).id;
+  const set = (who, target, on) => db.query("select app_set_makes_bills($1,$2,$3)", [staff[who], staff[target], on]);
+  const side = () => one("select * from profiles where bills_for=$1", [staff.dBpm]);
+  for (const who of ["dTl", "dBpm", "dSa"]) await assert.rejects(set(who, "dBpm", true), /Super admin role required/);
+  for (const target of ["dTl", "dBptl", "dSa"]) await assert.rejects(set("admin", target, true), /active BP Manager/);
+  assert.equal(await side(), undefined);
+  await set("admin", "dBpm", true); const made = await side(); staff.dSide = made.id;
+  assert.deepEqual([made.role, made.active, made.full_name, made.branch_id, made.staff_id], ["service_advisor_bp", true, "dBpm", branch, "d_dbpm_bills"]);
+  // One password only: the hidden profile can never be given one.
+  await assert.rejects(db.query("insert into staff_credentials(staff_id,password_hash) values($1,$2)", [made.id, hash]), /no password/);
+  await assert.rejects(db.query("select app_staff_account($1,'reset_staff',$2,$3,null,null,null,null,null)", [staff.admin, made.id, hash]), /no password/);
+
+  // The manager account itself still cannot bill; the other side bills like any BP advisor and cannot approve.
+  const pending = async () => { const b = await submit("dSide"); await credit([b]); await step("dSide", "submit_request", b); return b; };
+  const form = async b => { const s = await caseOf(b); return { kind: "credit", details: s.details, entries: s.proposal }; };
+  const own = await pending(); assert.ok(await seen("dSide", own)); assert.equal((await seen("dBpm", own)).cancel_by, "bp_team_leader");
+  await assert.rejects(step("dSide", "approve_request", own, await form(own)), /required/); await assert.rejects(cancel("dSide", own), /not authorised/);
+  await step("dBpm", "approve_request", own, await form(own));
+  const s = await caseOf(own); assert.deepEqual([s.state, s.approved_by, s.recorded_by, s.approved_title], ["approved", staff.dBpm, made.id, "BP Manager"]);
+  await step("dCash", "acknowledge_request", own); await collect([own], "dCash"); await step("dBpm", "issue_receipt", own); assert.ok((await caseOf(own)).receipt_number);
+  const wrong = await submit("dSide"); await cancel("dBpm", wrong); assert.equal((await row(wrong)).cancelled_by, staff.dBpm);
+  const other = await pending(); await step("dTl", "approve_request", other, await form(other)); assert.equal((await caseOf(other)).approved_title, "Team Leader");
+
+  // It follows the account: disabled, unticked or moved to another role it stops; ticked again, it is the same profile.
+  const toggle = on => db.query("select app_staff_account($1,'toggle_staff',$2,null,null,null,null,$3,null)", [staff.admin, staff.dBpm, on]);
+  const active = async () => (await side()).active;
+  await toggle(false); assert.equal(await active(), false); await assert.rejects(snapshot("dSide"), /Active staff login/); await toggle(true); assert.equal(await active(), true);
+  await set("admin", "dBpm", false); assert.equal(await active(), false); assert.ok(await seen("dBpm", own)); await set("admin", "dBpm", true); assert.equal((await side()).id, made.id); assert.equal(await active(), true);
+  const role = name => db.query("select app_staff_account($1,'change_role',$2,null,null,null,$3,null,null)", [staff.admin, staff.dBpm, name]);
+  await role("cashier"); assert.equal(await active(), false); await role("bp_manager"); assert.equal(await active(), true);
+  // Signing out everywhere covers both sides, because the session is always the account's own.
+  await db.query("insert into staff_sessions(token_hash,staff_id,as_biller) values($1,$2,true)", ["e".repeat(64), staff.dBpm]);
+  await db.query("select app_staff_account($1,'reset_staff',$2,$3,null,null,null,null,null)", [staff.admin, staff.dBpm, hash.replace("$0", "$1")]);
+  assert.equal((await one("select count(*)::int n from staff_sessions where staff_id=$1", [staff.dBpm])).n, 0);
+  for (const who of ["anon", "authenticated"]) assert.equal((await one("select has_function_privilege($1,'app_set_makes_bills(uuid,uuid,boolean)','execute') p", [who])).p, false);
+  assert.equal((await one("select count(*)::int n from profiles where makes_bills and id<>$1", [staff.dBpm])).n, 0);
+});
 console.log(passed + " passed" + (process.exitCode ? ", with failures" : "")); process.exit();

@@ -7,6 +7,7 @@ import { isAccountType, isUploaderRole, paymentMethod, reviewsRequests, transact
 import { approvalActions, normalizeApprovalRequest } from "@/lib/approval";
 import { normalizeSettlementRequest } from "@/lib/settlement";
 import { cancelsAccessories } from "@/lib/cancellation";
+import { hasTwoSides } from "@/lib/bill-side";
 export const runtime = "nodejs";
 export const maxDuration = 60;
 const json = (value: unknown, status = 200) => NextResponse.json(value, { status, headers: { "Cache-Control": "no-store" } });
@@ -18,18 +19,22 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     const body = await request.json();
-    const { service, profile, user } = await requireStaff(request, body.action === "password");
+    const { service, profile, user, account, sessionHash } = await requireStaff(request, body.action === "password");
     if (profile.role === "security" && body.action !== "password") return json({ error: "Security workspace only" }, 403);
     if (body.action === "password") {
       if (typeof body.password !== "string" || body.password.length < 12 || body.password.length > 128) throw new Error("Use a password between 12 and 128 characters");
       const passwordHash = await hashPassword(body.password);
       // branch_id is always sent: an older version of this function without it is still in the
       // database, and a call that fits both is refused.
-      const { error } = await service.rpc("app_staff_account", { actor: user.id, operation: "password", new_hash: passwordHash, branch_id: null });
+      const { error } = await service.rpc("app_staff_account", { actor: account.id, operation: "password", new_hash: passwordHash, branch_id: null });
       if (error) throw error;
       const response = json({ ok: true });
-      await startSession(response, user.id, passwordHash);
+      await startSession(response, account.id, passwordHash);
       return response;
+    } else if (body.action === "switch_side") {
+      if (typeof body.bills !== "boolean" || !hasTwoSides(account)) throw new Error("This account has only one workspace");
+      const { error } = await service.from("staff_sessions").update({ as_biller: body.bills }).eq("token_hash", sessionHash);
+      if (error) throw new Error("Could not switch. Please retry.");
     } else if (approvalActions.includes(body.action)) {
       const payload = normalizeApprovalRequest(body);
       const { error } = await service.rpc("app_approval_action", { staff: user.id, request_id: payload.requestId, payload });
@@ -65,6 +70,11 @@ export async function POST(request: Request) {
       if (profile.role !== "super_admin") throw new Error("Super admin role required");
       if (typeof body.enabled !== "boolean") throw new Error("Choose whether this person can cancel accessories bills");
       const { error } = await service.rpc("app_set_accessories_canceller", { actor: user.id, target: body.target, enabled: body.enabled });
+      if (error) throw new Error(error.code === "PGRST202" ? "This setting requires the latest database migration. Ask your administrator to apply it." : error.message);
+    } else if (body.action === "makes_bills") {
+      if (profile.role !== "super_admin") throw new Error("Super admin role required");
+      if (typeof body.enabled !== "boolean") throw new Error("Choose whether this person also makes BP bills");
+      const { error } = await service.rpc("app_set_makes_bills", { actor: user.id, target: body.target, enabled: body.enabled });
       if (error) throw new Error(error.code === "PGRST202" ? "This setting requires the latest database migration. Ask your administrator to apply it." : error.message);
     } else if (body.action === "release_bill_group") {
       if (!isUploaderRole(profile.role)) throw new Error("Service advisor role required");

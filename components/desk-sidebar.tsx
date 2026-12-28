@@ -33,7 +33,7 @@ function MobileNavigation({ children, onClose }: { children: ReactNode; onClose:
   }} onClick={e => {
     const target = e.target as HTMLElement;
     const rect = e.currentTarget.getBoundingClientRect();
-    if (target.closest('nav button, .sd-sidebar-bottom button') || (target === e.currentTarget && (e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom))) onClose();
+    if (target.closest('nav button, .sd-side-switch button, .sd-sidebar-bottom button') || (target === e.currentTarget && (e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom))) onClose();
   }}>
     <button autoFocus className="sd-menu-close" aria-label="Close navigation" onClick={onClose}><X size={22}/></button>
     {children}

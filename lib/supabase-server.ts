@@ -44,13 +44,21 @@ export async function requireStaff(request: Request, allowPasswordChange = false
   const sessionHash = requestSessionHash(request);
   if (!sessionHash) throw new AuthenticationError("Staff login required");
   const service = createServiceClient();
-  const { data, error } = await service.from("staff_sessions").select("staff_id,profiles(*)")
+  const { data, error } = await service.from("staff_sessions").select("staff_id,as_biller,profiles(*)")
     .eq("token_hash", sessionHash).gt("expires_at", new Date().toISOString()).maybeSingle();
   if (error) throw new Error("Staff session could not be verified. Check the database migration.");
-  const profile = data?.profiles as unknown as Staff | undefined;
-  if (!profile?.active) throw new AuthenticationError("Staff login required");
-  if (profile.must_change_password && !allowPasswordChange) throw new Error("Password change required");
-  return { user: { id: profile.id }, profile, service, sessionHash };
+  const account = data?.profiles as unknown as Staff | undefined;
+  if (!account?.active) throw new AuthenticationError("Staff login required");
+  if (account.must_change_password && !allowPasswordChange) throw new Error("Password change required");
+  // On the "My bills" side everything runs as the account's hidden advisor profile. If that has been
+  // turned off, the session simply falls back to the account itself.
+  let profile = account;
+  if (data?.as_biller && !account.must_change_password) {
+    const { data: side, error: sideError } = await service.from("profiles").select("*").eq("bills_for", account.id).eq("active", true).maybeSingle();
+    if (sideError) throw new Error("Staff session could not be verified. Check the database migration.");
+    if (side) profile = side as Staff;
+  }
+  return { user: { id: profile.id }, profile, account, service, sessionHash };
 }
 export async function requireRole(request: Request, role: Role | Role[]) {
   const auth = await requireStaff(request);
