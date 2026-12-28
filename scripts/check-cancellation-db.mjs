@@ -426,4 +426,29 @@ await check_("card payments need a slip number, split with other methods, and ne
   for (const method of ["Card", "Cash"]) await assert.rejects(pay(ins, [[method, 60000, "9"]], "accounts", "insurer"), new RegExp(method + " is not valid for an insurer collection"));
   await pay(ins, [["Card", 40000, "9"]]); await pay(ins, [["Cheque", 60000, "C9"]], "accounts", "insurer"); assert.equal((await row(ins)).status, "paid");
 });
+await check_("a branch with no Team Leader: the chosen counter sale person and the BP Manager cancel, and other branches do not change", async () => {
+  const branch = (await one("insert into branches(code,name) values('EEE1','EEE1') returning id")).id, hash = "scrypt$32768$8$3$" + "0".repeat(32) + "$" + "0".repeat(128);
+  for (const [key, role] of [["eBpm", "bp_manager"], ["eBp", "service_advisor_bp"], ["eCs1", "counter_sale"], ["eCs2", "counter_sale"], ["eCash", "cashier"]]) staff[key] = (await one("select app_staff_account($1,'create_staff',null,$6,$2,$3,$4,null,$5) id", [staff.admin, "e_" + key.toLowerCase(), key, role, branch, hash])).id;
+  const set = (who, target, on) => db.query("select app_set_counter_sale_canceller($1,$2,$3)", [staff[who], staff[target], on]), has = async key => (await one("select can_cancel_counter_sale c from profiles where id=$1", [staff[key]])).c;
+  const before = await submit("eCs2"); for (const who of ["eCs1", "eCs2", "eBpm", "eBp", "eCash", "tl"]) await assert.rejects(cancel(who, before), /not authorised|not found in your branch|Only the approving/);
+  assert.equal(await seen("eCs1", before), undefined, "no power, no extra visibility");
+  for (const who of ["eBpm", "eCs1", "eCash"]) await assert.rejects(set(who, "eCs1", true), /Super admin/);
+  await assert.rejects(set("admin", "eBp", true), /active counter sale/); await set("admin", "eCs1", true); await assert.rejects(set("admin", "eCs2", true), /eCs1 already cancels/);
+  assert.equal((await seen("eCs1", before)).cancel_by, "counter_sale"); const hidden = await draft("eCs2"); assert.equal(await seen("eCs1", hidden), undefined, "a colleague's draft stays private");
+  for (const who of ["eCs2", "eBpm", "eBp", "eCash", "tl", "cs", "acc1"]) await assert.rejects(cancel(who, before), /not authorised|not found in your branch|counter sale person assigned/);
+  await cancel("eCs1", before); assert.equal((await row(before)).cancelled_by, staff.eCs1); const own = await submit("eCs1"); await cancel("eCs1", own);
+  // Paid bills and other people's departments stay out of reach.
+  const paid = await submit("eCs1"); await collect([paid], "eCash"); await assert.rejects(cancel("eCs1", paid), /Money has been collected/);
+  // A BP bill whose customer also has a counter bill: no Team Leader here, so the BP Manager keeps it.
+  const bp = await submit("eBp", { customer: "EMIX" }), counter = await submit("eCs2", { customer: "EMIX", amount: 5000 });
+  assert.equal((await seen("eBpm", bp)).cancel_by, "bp_team_leader"); await assert.rejects(cancel("eCs1", bp), /only has BP bills|BP Team Leader/); await assert.rejects(cancel("eBpm", counter), /counter sale person assigned/); await cancel("eBpm", bp);
+  // Replacing a counter bill puts the request in front of the same person.
+  const next = await draft("eCs2", { customer: "EMIX", amount: 5000 }); await confirm(next, { replacements: { [next.id]: counter.id } });
+  assert.equal((await seen("eCs1", counter)).replaced_by.id, next.id); await cancel("eCs1", counter, "Replaced"); await collect([next], "eCash");
+  // Another branch still sends counter bills to its Team Leader.
+  const other = await submit("cs"); await assert.rejects(cancel("cs", other), /not authorised/); await assert.rejects(cancel("eCs1", other), /not found in your branch/); await cancel("tl", other);
+  await db.query("select app_staff_account($1,'toggle_staff',$2,enabled=>false,branch_id=>null)", [staff.admin, staff.eCs1]); assert.equal(await has("eCs1"), false, "goes with the login");
+  await set("admin", "eCs2", true); await db.query("select app_staff_account($1,'change_role',$2,role_name=>'service_advisor_bp',branch_id=>null)", [staff.admin, staff.eCs2]); assert.equal(await has("eCs2"), false, "goes with the role");
+  for (const role of ["anon", "authenticated"]) assert.equal((await one("select has_function_privilege($1,'app_set_counter_sale_canceller(uuid,uuid,boolean)','execute') p", [role])).p, false);
+});
 console.log(passed + " passed" + (process.exitCode ? ", with failures" : "")); process.exit();

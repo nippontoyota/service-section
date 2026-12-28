@@ -2,9 +2,9 @@ import { canApprove, customerKey, isCancelled, isSupportingNote, type DeskBill, 
 import { payerCollected, vehicleKey } from "./settlement";
 
 // Mirrors bill_cancel_by / app_cancel_bill / replacement_matches in
-// 202612220001_bill_cancellation_by_department.sql. The database decides; this drives the
+// 202612220001_bill_cancellation_by_department.sql and 202612280003_counter_sale_canceller.sql. The database decides; this drives the
 // screens and the demo workspace.
-export type CancelOwner = "team_leader" | "bp_team_leader" | "accessories";
+export type CancelOwner = "team_leader" | "bp_team_leader" | "accessories" | "counter_sale";
 export type BillLink = { id: string; reference: string | null; cancelled?: boolean };
 // A bill id means "this replaces that bill"; false means "this is a separate bill".
 export type ReplacementChoice = string | false;
@@ -15,20 +15,24 @@ const sameVisit = (a: DeskBill, b: DeskBill) => sameCustomer(a, b) && vehicleKey
 const isLive = (b: DeskBill) => Boolean(b.uploads?.confirmed_at) && !isCancelled(b) && !b.gate_completed;
 const collectedByAnyone = (b: DeskBill, payments: Payment[]) => payerCollected(b, payments, "customer") !== 0 || payerCollected(b, payments, "insurer") !== 0;
 
-export const cancelsAccessories = (staff: Staff) => staff.role === "accessories" && staff.can_cancel_accessories === true;
+// The one accessories or counter sale person per branch who may cancel their own department's bills.
+export const cancelsDepartment = (staff: Staff) => (staff.role === "accessories" && staff.can_cancel_accessories === true) || (staff.role === "counter_sale" && staff.can_cancel_counter_sale === true);
 
 // Which role answers for this bill. The server sends cancel_by; only the demo works it out here.
 export function cancelOwner(bill: DeskBill, snapshot: Snapshot): CancelOwner | null {
   if (bill.cancel_by !== undefined) return bill.cancel_by;
   const role = roleOf(snapshot.staff, bill.uploaded_by);
+  if (role === "counter_sale" && snapshot.staff.some(p => p.active && p.can_cancel_counter_sale)) return "counter_sale";
   if (role === "service_advisor" || role === "counter_sale") return "team_leader";
   if (role === "accessories") return "accessories";
   if (role !== "service_advisor_bp") return null;
   const mixed = snapshot.bills.some(b => b.id !== bill.id && isLive(b) && sameVisit(b, bill) && roleOf(snapshot.staff, b.uploaded_by) !== "service_advisor_bp");
-  return !mixed && snapshot.staff.some(p => p.role === "bp_team_leader" && p.active) ? "bp_team_leader" : "team_leader";
+  // With no approving Team Leader in the branch there is nobody else to hand a mixed one to.
+  const stays = !mixed || !snapshot.staff.some(p => p.role === "team_leader" && p.active && canApprove(p));
+  return stays && snapshot.staff.some(p => p.role === "bp_team_leader" && p.active) ? "bp_team_leader" : "team_leader";
 }
 export function mayCancel(staff: Staff, bill: DeskBill, snapshot: Snapshot) {
-  const authorised = staff.role === "bp_team_leader" || (staff.role === "team_leader" && canApprove(staff)) || cancelsAccessories(staff);
+  const authorised = staff.role === "bp_team_leader" || (staff.role === "team_leader" && canApprove(staff)) || cancelsDepartment(staff);
   return authorised && Boolean(bill.uploads?.confirmed_at) && cancelOwner(bill, snapshot) === staff.role;
 }
 // Why a bill cannot be cancelled right now, in words the person reading it can act on.
@@ -114,15 +118,16 @@ export function demoKeepBill(snapshot: Snapshot, user: Staff, target: string): S
   for (const b of [bill, ...waiting]) next.audit.unshift({ id: crypto.randomUUID(), bill_id: b.id, actor_id: user.id, action: "cancellation_declined", created_at: now, detail: { reason: "Both bills kept" } });
   return next;
 }
-export function demoSetAccessoriesCanceller(snapshot: Snapshot, user: Staff, target: string, enabled: boolean): Snapshot {
+export function demoSetCanceller(snapshot: Snapshot, user: Staff, target: string, enabled: boolean, department: "accessories" | "counter_sale"): Snapshot {
   if (user.role !== "super_admin") throw new Error("Super admin role required");
   const next = structuredClone(snapshot);
+  const flag = department === "accessories" ? "can_cancel_accessories" : "can_cancel_counter_sale", label = department.replace("_", " ");
   const person = next.staff.find(p => p.id === target);
   if (!person) throw new Error("Staff account not found");
-  if (enabled && (person.role !== "accessories" || !person.active)) throw new Error("Choose an active accessories account");
-  const holder = enabled && next.staff.find(p => p.id !== target && p.can_cancel_accessories && p.branch_id === person.branch_id);
-  if (holder) throw new Error(holder.full_name + " already cancels accessories bills for this branch. Turn that off first.");
-  person.can_cancel_accessories = enabled;
-  next.audit.unshift({ id: crypto.randomUUID(), bill_id: null, actor_id: user.id, action: "accessories_canceller_changed", created_at: new Date().toISOString(), detail: { target, enabled } });
+  if (enabled && (person.role !== department || !person.active)) throw new Error(`Choose an active ${label} account`);
+  const holder = enabled && next.staff.find(p => p.id !== target && p[flag] && p.branch_id === person.branch_id);
+  if (holder) throw new Error(holder.full_name + ` already cancels ${label} bills for this branch. Turn that off first.`);
+  person[flag] = enabled;
+  next.audit.unshift({ id: crypto.randomUUID(), bill_id: null, actor_id: user.id, action: department + "_canceller_changed", created_at: new Date().toISOString(), detail: { target, enabled } });
   return next;
 }

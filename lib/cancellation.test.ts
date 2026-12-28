@@ -4,7 +4,7 @@ import { fixtureSnapshot } from "./test-fixtures";
 import { demoAction } from "./desk-demo";
 import { demoApproval, normalizeApprovalRequest } from "./approval";
 import { demoDeclareBillGroups } from "./bill-group";
-import { cancelBlock, cancelOwner, demoCancelBill, demoKeepBill, demoReplaceBills, demoSetAccessoriesCanceller, mayCancel, normalizeReplacements, pdfAlreadySubmitted, replacedBy, replacementMatches, replaces, submittedPdfMessage, validateReplacement } from "./cancellation";
+import { cancelBlock, cancelOwner, demoCancelBill, demoKeepBill, demoReplaceBills, demoSetCanceller, mayCancel, normalizeReplacements, pdfAlreadySubmitted, replacedBy, replacementMatches, replaces, submittedPdfMessage, validateReplacement } from "./cancellation";
 import { canApprove, cashierDailyReport, groupCustomers, indiaDate, isAccountType, jobTitle, report, reviewsRequests, type Snapshot } from "./desk";
 import { cashierRows, releaseCleared, sameCustomerBills, sameVehicleBills } from "./settlement";
 
@@ -41,6 +41,17 @@ test("a BP bill goes to the Team Leader only while another department's bill is 
   next.gate_completed = true; assert.equal(cancelOwner(old, data), "bp_team_leader");
   next.gate_completed = false; next.vehicle_no_display = "KL 99 Z 1"; assert.equal(cancelOwner(old, data), "bp_team_leader");
   who(data, "demo-bp-manager").active = false; assert.equal(cancelOwner(old, data), "team_leader", "no BP Team Leader in the branch");
+});
+test("a chosen counter sale person cancels counter bills instead of the Team Leader, and a branch without one keeps mixed BP bills with the BP Manager", () => {
+  const { data, old, next } = pair("demo-counter-sale"), admin = who(data, "demo-admin");
+  assert.throws(() => demoSetCanceller(data, admin, "demo-accessories", true, "counter_sale"), /active counter sale account/);
+  const on = demoSetCanceller(data, admin, "demo-counter-sale", true, "counter_sale"), bill = on.bills.find(b => b.id === old.id)!;
+  assert.deepEqual(on.staff.filter(p => mayCancel(p, bill, on)).map(p => p.id), ["demo-counter-sale"]);
+  assert.ok(demoCancelBill(on, who(on, "demo-counter-sale"), old.id, "Wrong bill").bills.find(b => b.id === old.id)!.cancelled_at);
+  assert.throws(() => demoSetCanceller({ ...on, staff: [...on.staff, { ...who(on, "demo-counter-sale"), id: "cs2", can_cancel_counter_sale: false }] }, admin, "cs2", true, "counter_sale"), /already cancels counter sale bills/);
+  next.uploads!.confirmed_at = new Date().toISOString(); old.uploaded_by = "demo-bp-advisor"; assert.equal(cancelOwner(old, data), "team_leader");
+  for (const p of data.staff) if (p.role === "team_leader") p.active = false;
+  assert.equal(cancelOwner(old, data), "bp_team_leader");
 });
 test("replacing asks, links, and never cancels by itself", () => {
   const { data, old, next } = pair();
@@ -98,8 +109,8 @@ test("a replacement does not complete a group that still waits on another depart
 });
 test("one accessories canceller per branch, set by the administrator", () => {
   const data = setup(); data.staff.push({ ...who(data, "demo-accessories"), id: "acc2", full_name: "Second", can_cancel_accessories: false });
-  assert.throws(() => demoSetAccessoriesCanceller(data, who(data, "demo-admin"), "acc2", true), /already cancels/); assert.throws(() => demoSetAccessoriesCanceller(data, who(data, "demo-tl"), "acc2", true), /Super admin/);
-  const off = demoSetAccessoriesCanceller(data, who(data, "demo-admin"), "demo-accessories", false); assert.equal(who(demoSetAccessoriesCanceller(off, who(off, "demo-admin"), "acc2", true), "acc2").can_cancel_accessories, true);
+  assert.throws(() => demoSetCanceller(data, who(data, "demo-admin"), "acc2", true, "accessories"), /already cancels/); assert.throws(() => demoSetCanceller(data, who(data, "demo-tl"), "acc2", true, "accessories"), /Super admin/);
+  const off = demoSetCanceller(data, who(data, "demo-admin"), "demo-accessories", false, "accessories"); assert.equal(who(demoSetCanceller(off, who(off, "demo-admin"), "acc2", true, "accessories"), "acc2").can_cancel_accessories, true);
 });
 test("replacement answers are validated before they reach the database", () => {
   assert.equal(normalizeReplacements(undefined), null); assert.deepEqual(normalizeReplacements({ a: "b", c: false }), { a: "b", c: false });
