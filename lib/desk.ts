@@ -52,7 +52,9 @@ export type Audit = { id: string; bill_id: string | null; actor_id: string | nul
 export type DraftUpload = { id: string; original_filename: string; status: string; processing_error: string | null; bills: DeskBill[] };
 export type Snapshot = { drafts?: DraftUpload[]; bills: DeskBill[]; payments: Payment[]; staff: Staff[]; audit: Audit[]; branches?: Branch[]; as_of: string; schema_version?: number };
 export type Metric = "paid" | "unpaid" | "pending";
-export const paymentMethods = ["Cash", "GPay", "Cheque", "Demand Draft", "Other"] as const;
+export const paymentMethods = ["Cash", "GPay", "Card", "Cheque", "Demand Draft", "Other"] as const;
+// An insurance company pays straight into the bank, never in cash or by card.
+export const insurerPaymentMethods = paymentMethods.filter(m => m !== "Cash" && m !== "Card");
 export function paymentMethod(method: unknown, other: unknown = "") {
   if (typeof method !== "string" || !paymentMethods.some(value => value === method)) throw new Error("Choose a payment method");
   if (method !== "Other") return method;
@@ -61,13 +63,22 @@ export function paymentMethod(method: unknown, other: unknown = "") {
 }
 export function paymentReferenceLabel(method: string) {
   if (method === "Cheque") return "Cheque number";
+  if (method === "Card") return "Card slip number";
   return method === "GPay" || method === "Demand Draft" ? "Transaction ID" : null;
+}
+// 13 to 19 digits that pass the check every bank card number passes.
+function looksLikeCardNumber(value: string) {
+  const digits = value.replace(/[\s-]/g, "");
+  if (!/^\d{13,19}$/.test(digits)) return false;
+  const sum = [...digits].reverse().reduce((total, digit, i) => { const n = Number(digit) * (i % 2 ? 2 : 1); return total + (n > 9 ? n - 9 : n); }, 0);
+  return sum % 10 === 0;
 }
 export function transactionId(value: unknown, method: string) {
   const label = paymentReferenceLabel(method);
   if (!label) return null;
   if (typeof value !== "string" || !value.trim()) throw new Error(label + " is required");
   if (value.trim().length > 100) throw new Error(label + " must be up to 100 characters");
+  if (method === "Card" && looksLikeCardNumber(value)) throw new Error("That looks like the customer's card number, which must not be saved. Enter the approval or transaction number from the slip");
   return value.trim();
 }
 export function tokenNumber(value: unknown) {

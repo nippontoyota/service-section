@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { readFileSync, existsSync } from "node:fs";
 import { paise, financialFields } from "./pdf/financial";
 import { extractBills, extractCustomerReference } from "./pdf/extract";
-import { balance, cashierDailyReport, customerKey, groupCustomers, indiaDate, report, paymentMethod, paymentMethods, tokenNumber, transactionId, paymentReferenceLabel, compareCashierTokens } from "./desk";
+import { balance, cashierDailyReport, customerKey, groupCustomers, indiaDate, report, paymentMethod, paymentMethods, tokenNumber, transactionId, paymentReferenceLabel, insurerPaymentMethods, compareCashierTokens } from "./desk";
 import { freshDemo, demoAction, demoDeleteStaff, upgradeDemo } from "./desk-demo";
 import { fixtureSnapshot } from "./test-fixtures";
 import { importReferenceBills } from "./import-reference-bills";
@@ -279,15 +279,16 @@ test("permanent staff deletion protects admins and retains bill and payment hist
   assert.equal(report(next).unpaidAmount, report(data).unpaidAmount);
 });
 
-test("payment references only apply to GPay, DD and cheques", () => {
+test("payment references only apply to GPay, cards, DD and cheques", () => {
   assert.equal(paymentReferenceLabel("GPay"), "Transaction ID");
   assert.equal(paymentReferenceLabel("Demand Draft"), "Transaction ID");
   assert.equal(paymentReferenceLabel("Cheque"), "Cheque number");
+  assert.equal(paymentReferenceLabel("Card"), "Card slip number");
   for (const method of ["", "Cash", "Other", "Other: Bank transfer"]) assert.equal(paymentReferenceLabel(method), null);
   const data = fixtureSnapshot();
   data.payments = [];
   const cashier = data.staff.find(p => p.role === "cashier")!;
-  for (const method of ["Cash", "GPay", "Cheque", "Demand Draft", "Other"]) {
+  for (const method of ["Cash", "GPay", "Card", "Cheque", "Demand Draft", "Other"]) {
     const result = demoAction(data, cashier, "collect", "sample-0", "", method, "Bank transfer", "00123");
     assert.equal(result.payments[0].transaction_id, ["Cash", "Other"].includes(method) ? null : "00123");
   }
@@ -306,11 +307,11 @@ test("cashier token order is numeric across customers, with missing tokens last 
   assert.deepEqual(rows.sort(compareCashierTokens).map(b => b.id), ["one", "two-first", "two-later", "ten", "a-two", "a-ten", "missing"]);
 });
 
-test("GPay, DD and cheque collections reject missing or whitespace references before changing a bill", () => {
+test("GPay, card, DD and cheque collections reject missing or whitespace references before changing a bill", () => {
   const data = fixtureSnapshot();
   const cashier = data.staff.find(p => p.role === "cashier")!;
   const before = structuredClone(data);
-  for (const method of ["GPay", "Demand Draft", "Cheque"]) {
+  for (const method of ["GPay", "Card", "Demand Draft", "Cheque"]) {
     for (const reference of [undefined, null, "", "   ", 123]) {
       assert.throws(() => demoAction(data, cashier, "collect", "sample-4", "", method, "", reference), new RegExp(paymentReferenceLabel(method) + " is required"));
     }
@@ -320,4 +321,13 @@ test("GPay, DD and cheque collections reject missing or whitespace references be
   assert.deepEqual(data, before);
   assert.equal(transactionId(undefined, "Cash"), null);
   assert.equal(transactionId(undefined, "Other: Bank transfer"), null);
+});
+
+test("a customer's card number is refused as a card slip number, and insurers never pay by cash or card", () => {
+  // Published test card numbers, with and without spacing.
+  for (const value of ["4111111111111111", "4111 1111 1111 1111", "5555-5555-5555-4444", "378282246310005"]) assert.throws(() => transactionId(value, "Card"), /card number, which must not be saved/);
+  // Slip numbers: a 6-digit approval code, a 12-digit bank reference, and a long number that is not a card's.
+  for (const value of ["004521", "636212345678", "4111111111111112", "TXN-4111111111111111"]) assert.equal(transactionId(value, "Card"), value);
+  assert.equal(transactionId("4111111111111111", "GPay"), "4111111111111111");
+  assert.deepEqual(insurerPaymentMethods, ["GPay", "Cheque", "Demand Draft", "Other"]);
 });

@@ -70,7 +70,7 @@ try {
   assert.match(await page.locator(".sd-details").innerText(), /0012/);
   assert.equal(await page.getByRole("button",{name:/Mark as paid/}).isDisabled(),true);
   const method = page.getByLabel("Mode of payment");
-  assert.deepEqual(await method.locator("option").allTextContents(),["Select payment method","Cash","GPay","Cheque","Demand Draft","Other"]);
+  assert.deepEqual(await method.locator("option").allTextContents(),["Select payment method","Cash","GPay","Card","Cheque","Demand Draft","Other"]);
   assert.equal(await page.getByLabel("Specify other payment method").count(),0);
   await method.selectOption("Other");
   await page.getByLabel("Specify other payment method").fill("   ");

@@ -1,6 +1,6 @@
 "use client";
 import { useRef, useState } from 'react';
-import { balance, billAmount, isPaid, isSupportingNote, money, paymentMethods, paymentReferenceLabel, type DeskBill, type Snapshot, type Staff } from '@/lib/desk';
+import { balance, billAmount, isPaid, isSupportingNote, insurerPaymentMethods, money, paymentMethods, paymentReferenceLabel, transactionId, type DeskBill, type Snapshot, type Staff } from '@/lib/desk';
 import { cashierAccessible } from '@/lib/approval';
 import { payerBalance, rupees, sameCustomerBills } from '@/lib/settlement';
 type Submit = (body: { action: string; [key: string]: unknown }) => Promise<boolean | undefined>;
@@ -31,6 +31,7 @@ export function SettlementPanel({ bill, snapshot, actor, busy, onSubmit, onOpenB
       if (l.method === 'Other' && !l.otherMethod.trim()) throw new Error('Specify the other payment method');
       const refLabel = paymentReferenceLabel(l.method);
       if (refLabel && !l.reference.trim()) throw new Error(refLabel + ' is required for every line that needs it');
+      transactionId(l.reference, l.method);
       return { amountPaise, method: l.method, otherMethod: l.otherMethod, reference: l.reference };
     });
   }
@@ -73,9 +74,9 @@ export function SettlementPanel({ bill, snapshot, actor, busy, onSubmit, onOpenB
     <section className="sd-allocations sd-collection-bills" aria-label="Customer bill selection">{related.map(b => <div className="sd-approval-invoice" key={b.id}><label><input aria-label={`Select bill ${b.invoice_reference}`} type="checkbox" disabled={busy || !candidates.includes(b)} checked={candidates.includes(b) && !excluded.includes(b.id)} onChange={e => { setExcluded(v => e.target.checked ? v.filter(id => id !== b.id) : [...v, b.id]); setLines([{ ...emptyLine }]); }}/>{b.invoice_reference}<small>{b.vehicle_no_display} · {b.invoice_date} · {candidates.includes(b) ? 'Outstanding' : !cashierAccessible(b) ? 'Awaiting TL approval' : 'Not eligible for collection'}</small></label><strong>{candidates.includes(b) ? money(amountFor(b)) : billAmount(b)}</strong><button type="button" onClick={() => onOpenBill(b.id)}>Open bill</button></div>)}</section></>}
     <div className="sd-settlement-lines">{lines.map((line, index) => { const referenceLabel = paymentReferenceLabel(line.method); return <div className="sd-settlement-fields sd-settlement-line" key={index}>
       <label>{lines.length > 1 ? `Payment ${index + 1} amount (₹)` : 'Amount received now (₹)'}<input type="number" min="0.01" max={total / 100} step="0.01" value={line.amount === '' && lines.length === 1 ? String(total / 100) : line.amount} disabled={busy} onChange={e => updateLine(index, { amount: e.target.value })}/></label>
-      <label>Mode of payment<select required disabled={busy} value={line.method} onChange={e => updateLine(index, { method: e.target.value, reference: '' })}><option value="">Select payment method</option>{(payer === 'insurer' ? paymentMethods.filter(m => m !== 'Cash') : paymentMethods).map(m => <option key={m}>{m}</option>)}</select></label>
+      <label>Mode of payment<select required disabled={busy} value={line.method} onChange={e => updateLine(index, { method: e.target.value, reference: '' })}><option value="">Select payment method</option>{(payer === 'insurer' ? insurerPaymentMethods : paymentMethods).map(m => <option key={m}>{m}</option>)}</select></label>
       {line.method === 'Other' && <label>Specify other payment method<input required maxLength={100} value={line.otherMethod} disabled={busy} onChange={e => updateLine(index, { otherMethod: e.target.value })}/></label>}
-      {referenceLabel && <label>{referenceLabel} (required)<input required maxLength={100} disabled={busy} value={line.reference} onChange={e => updateLine(index, { reference: e.target.value })}/></label>}
+      {referenceLabel && <label>{referenceLabel} (required)<input required maxLength={100} disabled={busy} value={line.reference} onChange={e => updateLine(index, { reference: e.target.value })}/>{line.method === 'Card' && <small>The approval or transaction number printed on the slip. Never enter the customer&rsquo;s card number.</small>}</label>}
       {lines.length > 1 && <button type="button" disabled={busy} onClick={() => setLines(v => v.filter((_, i) => i !== index))}>Remove this payment</button>}
     </div>; })}</div>
     <button type="button" disabled={busy} onClick={() => setLines(v => [...v, { ...emptyLine }])}>Split across another payment method</button>

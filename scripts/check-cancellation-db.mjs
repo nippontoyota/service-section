@@ -406,4 +406,24 @@ await check_("a BP Manager who also bills has one login, and approves and cancel
   for (const who of ["anon", "authenticated"]) assert.equal((await one("select has_function_privilege($1,'app_set_makes_bills(uuid,uuid,boolean)','execute') p", [who])).p, false);
   assert.equal((await one("select count(*)::int n from profiles where makes_bills and id<>$1", [staff.dBpm])).n, 0);
 });
+await check_("card payments need a slip number, split with other methods, and never come from an insurer", async () => {
+  const pay = (bill, lines, who = "cashier", payer = "customer") => db.query("select app_settle_bills($1,$2,$3)", [staff[who], randomUUID(), JSON.stringify({ action: "collect_batch", payer, details: {}, entries: lines.map(([method, amountPaise, transactionId = null]) => ({ billId: bill.id, amountPaise, method, transactionId })) })]);
+  const paid = async bill => (await db.query("select method,amount_paise::int amount,transaction_id ref from payments where bill_id=$1 order by amount_paise", [bill.id])).rows;
+  const b = await submit("sa");
+  for (const ref of [null, "", "   "]) await assert.rejects(pay(b, [["Card", 100000, ref]]), /Payment reference required/);
+  for (const wrong of ["card", "CARD", "Debit"]) await assert.rejects(pay(b, [[wrong, 100000, "1"]]), /Choose payment method/);
+  await assert.rejects(pay(b, [["Card", 40000, "004521"]]), /part payment/); assert.deepEqual(await paid(b), []);
+  await pay(b, [["Card", 100000, " 004521 "]]); assert.deepEqual(await paid(b), [{ method: "Card", amount: 100000, ref: "004521" }]); assert.equal((await row(b)).status, "paid");
+  const split = await submit("sa"); await pay(split, [["Cash", 10000, "dropped"], ["GPay", 20000, "G1"], ["Card", 70000, "636212345678"]]);
+  assert.deepEqual(await paid(split), [{ method: "Cash", amount: 10000, ref: null }, { method: "GPay", amount: 20000, ref: "G1" }, { method: "Card", amount: 70000, ref: "636212345678" }]);
+  for (const [method, ref] of [["Cash", null], ["GPay", "G2"], ["Cheque", "001234"], ["Demand Draft", "D1"], ["Other: Bank transfer", null]]) { const x = await submit("sa"); await pay(x, [[method, 100000, ref]]); assert.deepEqual(await paid(x), [{ method, amount: 100000, ref }]); }
+  // The older single-bill route, now only used to close zero-amount bills, asks for the number too.
+  const single = await submit("sa"), old = ref => db.query("select app_desk_action($1,'collect',$2,'','Card',$3)", [staff.cashier, single.id, ref]);
+  await assert.rejects(old(null), /Card slip number is required/); assert.deepEqual(await paid(single), []);
+  // Insurance: the customer's share can be paid by card, the insurer's cannot.
+  const ins = await submit("sa"), form = { ...details, insurer: "X", responsibleStaffId: staff.sa }, entries = [{ billId: ins.id, insurerPaise: 60000 }];
+  await request("sa", { action: "save_request", kind: "insurance", details: form, entries }); await step("sa", "submit_request", ins); await step("tl", "approve_request", ins, { kind: "insurance", details: form, entries }); await step("cashier", "acknowledge_request", ins);
+  for (const method of ["Card", "Cash"]) await assert.rejects(pay(ins, [[method, 60000, "9"]], "accounts", "insurer"), new RegExp(method + " is not valid for an insurer collection"));
+  await pay(ins, [["Card", 40000, "9"]]); await pay(ins, [["Cheque", 60000, "C9"]], "accounts", "insurer"); assert.equal((await row(ins)).status, "paid");
+});
 console.log(passed + " passed" + (process.exitCode ? ", with failures" : "")); process.exit();
