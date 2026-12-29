@@ -579,6 +579,31 @@
 .sd-credit-people li button > span:last-child { flex: 0 0 auto; text-align: right; }
 .sd-credit-people li small { display: block; }
 @media (max-width: 640px) { .sd-credit-people .sd-overdue { display: block; width: max-content; margin: 4px 0 0 auto; } }
+/* Accounts head: daily collections and unpaid credit. */
+.sd-money-tiles.sd-money-tiles { grid-template-columns: repeat(4, minmax(0,1fr)); gap: 12px; }
+.sd-money-tiles .sd-metric.sd-metric { padding: 15px 16px; gap: 7px; }
+.sd-money-tiles .sd-metric > strong { font-size: 22px; letter-spacing: -.5px; }
+.sd-money-tiles .sd-metric:disabled { opacity: .55; transform: none; box-shadow: none; border-color: var(--sd-line); cursor: default; }
+.sd-day-picker > label { flex: 0 0 170px; }
+.sd-credit-tiles + .sd-credit-people { background: white; }
+.sd-credit-tiles.sd-money-tiles { grid-template-columns: repeat(2, minmax(0,1fr)); }
+.sd-app .sd-money-table { white-space: normal; }
+.sd-money-table td { vertical-align: top; overflow-wrap: anywhere; }
+.sd-money-table td small { display: block; }
+.sd-money-table th:last-child, .sd-money-table td:last-child { text-align: right; white-space: nowrap; }
+.sd-ledger .sd-section-heading .sd-actions { margin: 0; }
+@media(max-width:1000px) { .sd-money-tiles.sd-money-tiles { grid-template-columns: repeat(2, minmax(0,1fr)); } }
+@media(max-width:760px) {
+  .sd-money-tiles .sd-metric > strong { font-size: 18px; }
+  .sd-money-table thead { display: none; }
+  .sd-money-table, .sd-money-table tbody { display: block; }
+  .sd-money-table tr { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 8px 14px; padding: 14px 16px; border-bottom: 1px solid var(--sd-line); }
+  .sd-app .sd-money-table td { padding: 0; border: 0; }
+  .sd-money-table td:nth-child(2) { grid-area: 2 / 1; }
+  .sd-money-table td:nth-child(3) { grid-area: 2 / 2; text-align: right; }
+  .sd-money-table td:last-child { grid-area: 1 / 2; }
+  .sd-ledger .sd-section-heading:has(+ .sd-money-table) { flex-wrap: wrap; }
+}
 .sd-tl-more { flex: 1 0 100%; margin: 0; font-size: 12px; }
 .sd-overdue { display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 6px; background: #fdecec; color: #9b1018; }
 .sd-tl-workspace .sd-filters > label { min-width: 0; flex: 1 1 160px; }
