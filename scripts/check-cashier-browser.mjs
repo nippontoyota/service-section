@@ -31,7 +31,7 @@ try {
   await page.getByLabel("Password", { exact: true }).fill("CashierDemo!2026");
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await page.getByRole("button", { name: "Sign out", exact: true }).waitFor();
-  await page.locator(".sd-operation[open]").waitFor({ state: "hidden" });
+  await page.waitForFunction(()=>!document.querySelector('.sd-operation[open],.sd-operation-inline'));
   await page.getByLabel("Submission date").fill("2026-11-10");
   await page.waitForFunction(() => document.querySelectorAll(".sd-invoice").length === 6);
   const invoices = page.locator(".sd-invoice");

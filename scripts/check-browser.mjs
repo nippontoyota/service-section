@@ -7,7 +7,7 @@ const errors=[];
 page.on("pageerror",error=>errors.push(error.message));
 page.on("dialog", dialog=>void dialog.accept(dialog.type()==="prompt" ? "Test correction" : undefined));
 async function login(id,password){
-  await page.locator('.sd-operation[open]').waitFor({state:'hidden'});
+  await page.waitForFunction(()=>!document.querySelector('.sd-operation[open],.sd-operation-inline'));
   await page.getByLabel("User ID",{exact:true}).fill(id);
   await page.getByLabel("Password",{exact:true}).fill(password);
   await page.getByRole("button",{name:"Sign in",exact:true}).click();

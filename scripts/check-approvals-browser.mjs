@@ -15,7 +15,7 @@ const errors=[];page.on('pageerror',e=>errors.push(e.message));
 await page.route('**/api/demo/reference-bills',route=>route.fulfill({json:{bills:[]}}));
 await page.addInitScript(snapshot=>{if(!localStorage.getItem('tl-test-seeded')){localStorage.setItem('service-desk-finance-demo-v1',JSON.stringify(snapshot));localStorage.setItem('tl-test-seeded','yes');}},data);
 const saved=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('service-desk-finance-demo-v1')));
-const settled=()=>page.waitForFunction(()=>!document.querySelector('.sd-operation[open]')&&!document.querySelector('.sd-header button:disabled'));
+const settled=()=>page.waitForFunction(()=>!document.querySelector('.sd-operation[open],.sd-operation-inline')&&!document.querySelector('.sd-header button:disabled'));
 const close=async()=>{await settled();await page.getByRole('button',{name:'Close bill details',exact:true}).click();};
 const login=async(id,password)=>{await page.getByLabel('User ID',{exact:true}).fill(id);await page.getByLabel('Password',{exact:true}).fill(password);await page.getByRole('button',{name:'Sign in',exact:true}).click();await page.getByRole('button',{name:'Sign out',exact:true}).waitFor();await settled();};
 const logout=async()=>{await page.getByRole('button',{name:'Sign out',exact:true}).click();await page.getByLabel('User ID',{exact:true}).waitFor();await settled();};

@@ -34,12 +34,15 @@ try {
   assert.equal(await page.getByLabel('Full name',{exact:true}).isDisabled(),true,'Pending writes protect entered values');
   assert(await page.locator('.sd-main').evaluate(el => el.getBoundingClientRect().top < 5),'Inline status must not displace the workspace grid');
   assert.equal(await page.locator('.sd-operation[open]').count(),0,'Routine writes must not open the loading dialog');
+  assert.equal(await creating.getByRole('progressbar',{name:'Creating staff account…',exact:true}).getAttribute('aria-valuenow'),null,'A save has no made-up percentage');
   await page.clock.fastForward(15_100);
+  await creating.getByText('Still working. Please keep this page open.',{exact:true}).waitFor();
   assert.equal(await page.locator('.sd-operation[open]').count(),0);
   staff.push({...profile,id:'staff',staff_id:'staff01',full_name:'Synthetic Staff',role:'service_advisor'});
   failRefresh = true;
   await pending.fulfill({json:{ok:true}});
-  await page.getByRole('dialog',{name:'Changes saved',exact:true}).locator('.sd-operation-tick').waitFor();
+  await page.locator('.sd-operation-inline[data-outcome="success"]').filter({hasText:'Changes saved'}).locator('.sd-operation-tick').waitFor();
+  assert.equal(await page.locator('.sd-operation[open]').count(),0,'A saved change must not take the full screen');
   await settled();
   await page.getByText(/Action succeeded, but the workspace could not refresh/).waitFor();
   assert.equal(await page.getByLabel('Password',{exact:true}).inputValue(),'');
@@ -79,6 +82,6 @@ try {
   await pending.fulfill({json:{ok:true}}); await settled();
   await button('Staff accounts').waitFor();
   assert.deepEqual(errors,[]);
-  console.log('Operation browser passed: contextual staff/password feedback, inline pending without a modal, retained success screen, synchronous duplicate lock, confirmed writes with refresh warnings, 120-second uncertain timeout, preserved forms, mandatory status refresh and no resubmission.');
+  console.log('Operation browser passed: contextual staff/password feedback, inline pending and success without a modal, synchronous duplicate lock, confirmed writes with refresh warnings, 120-second uncertain timeout, preserved forms, mandatory status refresh and no resubmission.');
 } catch (error) { console.error(logs); throw error; }
 finally { await browser?.close(); app.kill(); }

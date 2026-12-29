@@ -19,7 +19,7 @@ const errors=[];page.on('pageerror',e=>errors.push(e.message));
 await page.route('**/api/demo/reference-bills',route=>route.fulfill({json:{bills:[]}}));
 await page.addInitScript(snapshot=>{if(!localStorage.getItem('settlement-test-seeded')){localStorage.setItem('service-desk-finance-demo-v1',JSON.stringify(snapshot));localStorage.setItem('settlement-test-seeded','yes');}},data);
 const saved=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('service-desk-finance-demo-v1')));
-const settled=()=>page.locator('.sd-operation[open]').waitFor({state:'hidden'});
+const settled=()=>page.waitForFunction(()=>!document.querySelector('.sd-operation[open],.sd-operation-inline'));
 const close=async()=>{await settled();await page.getByRole('button',{name:'Close bill details',exact:true}).click();};
 mkdirSync('output/settlement-checks',{recursive:true});
 try {

@@ -16,7 +16,7 @@ import { PdfLinks } from "@/lib/pdf-preview";
 import { customerPhone } from "@/lib/whatsapp";
 import { readApiResponse } from "@/lib/api-response";
 import { OperationDialog, OperationStatus, useOperation } from "./operation-feedback";
-import { boundedRequest, requestJson, RequestTimeoutError } from "@/lib/operation";
+import { boundedRequest, requestJson, RequestTimeoutError, type OperationFile } from "@/lib/operation";
 import { cashierRows, demoSettlement, normalizeSettlementRequest, releaseCleared, settlementStatus, submittedDay, sameVehicleBills, payerBalance } from "@/lib/settlement";
 import { ApprovalPanel, PaymentRoutePicker, TeamLeaderWorkspace } from "./approval-panel";
 import { approvalActions, demoApproval, normalizeApprovalRequest, validateApproval, cashierAccessible } from "@/lib/approval";
@@ -227,10 +227,10 @@ export function ServiceDesk({ demo, ready, initial, initialError = "" }: { demo:
   async function refreshAfterWrite() {
     await refresh().catch(e => { uncertain.current = true; setNeedsRefresh(true); setRefreshError("Action succeeded, but the workspace could not refresh. " + e.message); });
   }
-  async function perform(task: () => Promise<void>, text = "Refreshing workspace…", success = "Workspace refreshed", pendingDisplay: "fullscreen" | "inline" = "inline") {
+  async function perform(task: () => Promise<void>, text = "Refreshing workspace…", success = "Workspace refreshed", display: "fullscreen" | "inline" = "inline") {
     const refreshing = task === refreshStatus;
     if (uncertain.current && !refreshing) { setNotice("Refresh status before retrying the uncertain request."); return; }
-    if (batchLock.current || !feedback.begin(text, undefined, pendingDisplay)) return;
+    if (batchLock.current || !feedback.begin(text, undefined, display)) return;
     refreshVersion.current++;
     setBusy(true); setNotice("");
     try { await task(); await feedback.finish("success", success); return true; }
@@ -434,7 +434,7 @@ export function ServiceDesk({ demo, ready, initial, initialError = "" }: { demo:
     batchLock.current = true; refreshVersion.current++; setBatchBusy(true); setNotice("");
     let failed = 0;
     // Each PDF has one progress entry; concurrent workers never overwrite one another.
-    const statuses = pending.map(item => ({ id: item.id, name: item.name, state: "selected" as UploadFile["state"], progress: 0 }));
+    const statuses: OperationFile[] = pending.map(item => ({ id: item.id, name: item.name, state: "selected", progress: 0 }));
     const reportBatch = () => feedback.progress("Uploading and reading PDFs…", statuses.filter(item => item.state === "ready").length, pending.length, [...statuses]);
     reportBatch();
     try {
@@ -442,7 +442,8 @@ export function ServiceDesk({ demo, ready, initial, initialError = "" }: { demo:
         const report = (patch: Partial<UploadFile>) => {
           updateFile(item.id, patch);
           const index = statuses.findIndex(entry => entry.id === item.id);
-          statuses[index] = { ...statuses[index], state: patch.state ?? statuses[index].state, progress: patch.progress ?? statuses[index].progress };
+          const before = statuses[index], state = patch.state ?? before.state;
+          statuses[index] = { ...before, state, progress: patch.progress ?? before.progress, since: state === before.state ? before.since : Date.now() };
           reportBatch();
         };
         try { report({ bills: await upload(item, report), state: "ready", progress: 100, error: undefined }); }
@@ -713,7 +714,7 @@ export function ServiceDesk({ demo, ready, initial, initialError = "" }: { demo:
 
   if (restoring && !profile) return <DeskShell><OperationDialog operation={feedback.operation} onDismiss={feedback.dismiss}/><OperationStatus operation={feedback.operation}/>{refreshError ? <div role="alert"><p>{refreshError}</p><button onClick={() => void perform(refreshStatus)}>Retry workspace</button></div> : undefined}</DeskShell>;
 
-  if (!profile) return <div className="sd-login"><OperationDialog operation={feedback.operation} onDismiss={feedback.dismiss}/>
+  if (!profile) return <div className="sd-login"><OperationDialog operation={feedback.operation} onDismiss={feedback.dismiss}/><OperationStatus operation={feedback.operation}/>
     <section className="sd-login-story" aria-labelledby="sd-login-title">
       <header className="sd-login-brand"><Brand/><span className="sd-portal-label">SERVICE PORTAL</span></header>
       <div className="sd-login-intro"><span className="sd-eyebrow">CARE THAT GOES THE EXTRA MILE</span><h1 id="sd-login-title">Great service.<br /><span>Starts here.</span></h1><p>From the service bay to the counter.<br />Every bill. Every detail. In one place.</p></div>
@@ -907,7 +908,8 @@ export function ServiceDesk({ demo, ready, initial, initialError = "" }: { demo:
         </section>
       </>}
     </main>
-    {uploadOpen && <UploadDialog onClose={() => { if (!batchLock.current && !feedback.lock.current) setUploadOpen(false); }} footer={<div className="sd-actions sd-upload-footer"><button className="sd-secondary" disabled={batchBusy || busy || needsRefresh || !files.some(f => !f.bills.length && (f.state === "selected" || f.state === "failed") && (f.file || f.stored))} onClick={() => void uploadFiles()}>Upload &amp; read all</button><button className="sd-primary" disabled={batchBusy || busy || needsRefresh || !files.some(submittable)} onClick={() => void submit()}>{submitLabel(files.filter(submittable))}</button>{needsRefresh && <button onClick={() => void perform(refreshStatus)}>Refresh status</button>}<OperationStatus operation={feedback.operation}/></div>}>
+    {uploadOpen && <UploadDialog onClose={() => { if (!batchLock.current && !feedback.lock.current) setUploadOpen(false); }} footer={<div className="sd-actions sd-upload-footer"><button className="sd-secondary" disabled={batchBusy || busy || needsRefresh || !files.some(f => !f.bills.length && (f.state === "selected" || f.state === "failed") && (f.file || f.stored))} onClick={() => void uploadFiles()}>Upload &amp; read all</button><button className="sd-primary" disabled={batchBusy || busy || needsRefresh || !files.some(submittable)} onClick={() => void submit()}>{submitLabel(files.filter(submittable))}</button>{needsRefresh && <button onClick={() => void perform(refreshStatus)}>Refresh status</button>}</div>}>
+      <OperationStatus operation={feedback.operation}/>
       <header className="sd-upload-heading"><div><p>Choose a payment route for every bill. Save insurance or credit forms before submitting. Up to 10 PDFs · 10 MB each.</p></div>
         <label className="sd-upload-button"><Upload size={20}/>Add PDFs<input aria-label="Add PDFs" type="file" accept=".pdf,application/pdf" multiple disabled={batchBusy || busy} onChange={e => { addFiles(Array.from(e.target.files ?? [])); e.target.value = ""; }}/></label>
       </header>

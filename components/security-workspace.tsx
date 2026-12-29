@@ -75,7 +75,7 @@ export function SecurityWorkspace({ origin, code }: { origin: string; code?: str
    uncertain.current = false;
    setPass(result); setConfirmed(Boolean(result.confirmed));
    const success = confirm ? result.confirmed === true : result.status === "Valid";
-   await feedback.finish(success ? "success" : "failure", success ? confirm ? "Vehicle exit confirmed" : "Gate pass verified" : result.status || "Unable to verify", success ? undefined : "This pass does not authorize a new vehicle exit.");
+   await feedback.finish(success ? "success" : "failure", success ? confirm ? "Vehicle exit confirmed" : "Gate pass verified" : result.status || "Unable to verify", success ? undefined : "This pass does not authorize a new vehicle exit.", "fullscreen");
   } catch (e) {
    if (e instanceof RequestTimeoutError && e.write) uncertain.current = true;
    const message = e instanceof RequestTimeoutError ? e.message : "Unable to verify—retry";

@@ -107,7 +107,7 @@ try{
  await page.keyboard.press('Escape'); assert.equal(await page.locator('.sd-dialog[open]').count(),1,'Pending payment keeps details open');
  for(let i=0;i<100 && !heldPayment;i++) await new Promise(resolve=>setTimeout(resolve,10));
  await heldPayment.continue(); await page.unroute('**/api/desk');
- await page.getByRole('dialog',{name:'Payment recorded',exact:true}).locator('.sd-operation-tick').waitFor();
+ await page.locator('.sd-dialog .sd-operation-inline[data-outcome="success"]').filter({hasText:'Payment recorded'}).locator('.sd-operation-tick').waitFor();
  await page.getByRole('button',{name:'Issue gate pass',exact:true}).waitFor();
  assert.equal(await page.getByLabel('Customer WhatsApp number').inputValue(),'','Cashier must enter the number; ignore saved advisor contact');
  await page.getByLabel('Customer WhatsApp number').fill('');await page.getByRole('button',{name:'Issue gate pass',exact:true}).click();
