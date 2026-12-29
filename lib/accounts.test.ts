@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { fixtureSnapshot } from './test-fixtures';
-import { dailyCollections, moneyMethod, unpaidCredit } from './accounts';
+import { accountsBills, billMoney, collectionLines, findPayments, linesInView, linesTotal, moneyMethod, unpaidCredit, type CollectionView } from './accounts';
 import { spreadsheet } from './spreadsheet';
-import type { Payment } from './desk';
+import { report, type Payment } from './desk';
 import type { Settlement } from './settlement';
 
 const pay = (id: string, bill: string, amount: number, method: string, at: string, extra: Partial<Payment> = {}): Payment =>
@@ -28,7 +28,7 @@ test('a day of collections follows the Indian date and keeps insurer money apart
   pay('old', 'sample-0', 99999, 'Cash', '2026-12-29T08:00:00Z', { is_archived: true }),
   pay('hidden', 'not-in-this-branch', 99999, 'Cash', '2026-12-29T08:00:00Z'),
  ];
- const day = dailyCollections(data, '2026-12-29');
+ const lines = collectionLines(data), day = { lines: lines.filter(l => l.day === '2026-12-29'), total: (view: CollectionView) => { const rows = linesInView(day.lines, view); return { count: rows.length, amount: linesTotal(rows) }; } };
  assert.deepEqual(day.lines.map(l => l.payment.id), ['ins', 'back', 'card', 'g1', 'g2', 'cash']);
  assert.deepEqual(day.total('customer'), { count: 5, amount: 61000 });
  assert.deepEqual(day.total('Cash'), { count: 2, amount: 4000 });
@@ -38,7 +38,50 @@ test('a day of collections follows the Indian date and keeps insurer money apart
  assert.deepEqual(day.total('insurer'), { count: 1, amount: 90000 });
  assert.deepEqual(day.lines.find(l => l.payment.id === 'g1')!.together, { count: 2, amount: 50000 });
  assert.equal(day.lines.find(l => l.payment.id === 'card')!.together, null);
- assert.deepEqual(dailyCollections(data, '2026-12-28').lines.map(l => l.payment.id), ['late']);
+ assert.deepEqual(lines.filter(l => l.day === '2026-12-28').map(l => l.payment.id), ['late']);
+});
+
+test('a payment is found by reference, invoice, vehicle, customer or amount', () => {
+ const data = fixtureSnapshot();
+ data.payments = [
+  pay('one', 'sample-0', 175050, 'GPay', '2026-12-29T05:00:00Z', { transaction_id: '6365-1234' }),
+  pay('two', 'sample-2', 150000, 'GPay', '2026-12-29T05:01:00Z', { transaction_id: '6365-1234' }),
+  pay('three', 'sample-3', 75050, 'Cash', '2026-12-28T05:00:00Z'),
+  pay('four', 'sample-4', 90000, 'Card', '2026-12-28T05:00:00Z', { transaction_id: '75050' }),
+ ];
+ const lines = collectionLines(data), found = (q: string) => findPayments(lines, q).map(l => l.payment.id).sort();
+ assert.deepEqual(found('63651234'), ['one', 'two']); assert.deepEqual(found(' 6365-12 '), ['one', 'two']);
+ assert.deepEqual(found('1750.50'), ['one']); assert.deepEqual(found('₹1,750.50'), ['one']); assert.deepEqual(found('1,750'), ['one']);
+ assert.deepEqual(found('3250.5'), ['one', 'two']); // the one amount the bank shows
+ assert.deepEqual(found('750.50'), ['three']); assert.deepEqual(found('75050'), ['four']);
+ assert.deepEqual(found('demo-2603'), ['three']); assert.deepEqual(found('kl07ab1234'), ['one']); assert.deepEqual(found('asha'), ['one', 'two']);
+ assert.deepEqual(found('nothing like this'), []); assert.deepEqual(found('--'), []); assert.equal(found('').length, 4);
+});
+
+test('the bill list keeps the same paid and unpaid figures as Overview', () => {
+ const data = fixtureSnapshot(), note = data.bills[4];
+ data.payments.push(pay('part', 'sample-3', 75900, 'Cash', '2026-12-29T05:00:00Z'));
+ data.bills[2] = { ...data.bills[2], cancelled_at: '2026-12-29T05:00:00Z' };
+ data.bills[4] = { ...note, amount_paise: null, amount_evidence: 'No monetary total stated; warranty', field_confidence: { document: { kind: 'warranty_note', billType: 'Warranty note', billedTo: '', typeEvidence: '' } } };
+ data.bills[5] = { ...data.bills[5], uploads: { original_filename: 'late.pdf', confirmed_at: '2099-01-01T00:00:00Z' } };
+ const list = accountsBills(data), overview = report(data);
+ assert.deepEqual(list.views.unpaid.map(b => b.id), ['sample-5', 'sample-3']);
+ for (const view of ['paid', 'unpaid'] as const) assert.deepEqual(new Set(list.views[view].map(b => b.id)), new Set(overview[view].map(b => b.id)));
+ assert.equal(list.totals.paid, overview.paidAmount); assert.equal(list.totals.unpaid, overview.unpaidAmount); assert.equal(list.totals.unpaid, 950000 + 1200000);
+ assert.equal(list.views.all.length, 6); assert.equal(list.totals.all, 2000000 + 4130500 + 1275900 + 950000);
+ assert.deepEqual(accountsBills(data, { query: 'asha' }).views.paid.map(b => b.id), ['sample-0']);
+ assert.equal(accountsBills(data, { kind: 'credit' }).views.all.length, 0); assert.equal(accountsBills(data, { advisor: 'someone else' }).views.all.length, 0);
+ data.bills[3] = { ...data.bills[3], uploads: { original_filename: 'draft.pdf', confirmed_at: null } };
+ assert.equal(accountsBills(data).views.all.length, 5);
+});
+
+test('an insurance bill splits what the customer and the insurer still owe', () => {
+ const data = fixtureSnapshot();
+ const bill = { ...data.bills[0], customer_share_paise: 200000, settlement: { id: 's', number: 1, kind: 'insurance' as const, state: 'approved' as const, details: {}, revoked: false, created_at: '2026-12-01T05:00:00Z', recorded_by: null } };
+ const payments = [pay('c', bill.id, 200000, 'Cash', '2026-12-29T05:00:00Z'), pay('i', bill.id, 800000, 'Cheque', '2026-12-29T05:00:00Z', { payer: 'insurer' })];
+ assert.deepEqual(billMoney(bill, payments), { billed: 2000000, received: 1000000, left: 1000000, shares: { customer: { total: 200000, left: 0 }, insurer: { total: 1800000, left: 1000000 } } });
+ assert.equal(billMoney(data.bills[1], []).shares, null);
+ assert.equal(billMoney({ ...data.bills[1], cancelled_at: '2026-12-29T05:00:00Z' }, []).left, 0);
 });
 
 test('unpaid credit lists what is left on approved credit only, longest unpaid first', () => {

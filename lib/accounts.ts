@@ -1,5 +1,6 @@
 import { arrangementApproved } from "./approval";
-import { balance, indiaDate, isCancelled, paymentMethods, type DeskBill, type Payment, type Snapshot } from "./desk";
+import { balance, billType, indiaDate, isCancelled, isPaid, isSupportingNote, paymentMethods, type DeskBill, type Payment, type Snapshot } from "./desk";
+import { payerBalance } from "./settlement";
 
 export type MoneyMethod = typeof paymentMethods[number];
 // Card was typed under "Other" before it had its own choice: "Other: CARD PYMT" is card money.
@@ -8,26 +9,67 @@ export function moneyMethod(method: string): MoneyMethod {
   return paymentMethods.find(m => m === method) ?? "Other";
 }
 export type CollectionLine = {
-  payment: Payment; bill: DeskBill; method: MoneyMethod; insurer: boolean;
+  payment: Payment; bill: DeskBill; method: MoneyMethod; insurer: boolean; day: string;
   // Set when this reference covers more than one payment that day, as the bank shows one amount.
   together: { count: number; amount: number } | null;
 };
 export type CollectionView = "customer" | "insurer" | MoneyMethod;
-// Money recorded on one day in India, newest first. Reversals are negative, so totals stay right.
-export function dailyCollections(snapshot: Snapshot, day: string) {
-  const bills = new Map(snapshot.bills.map(b => [b.id, b]));
-  const referenceKey = (p: Payment) => p.transaction_id?.trim() ? moneyMethod(p.method) + ":" + p.transaction_id.trim().toUpperCase() : "";
-  const found = snapshot.payments.filter(p => !p.is_archived && bills.has(p.bill_id) && indiaDate(p.recorded_at) === day)
-    .sort((a, b) => Date.parse(b.recorded_at) - Date.parse(a.recorded_at) || a.id.localeCompare(b.id));
-  const lines: CollectionLine[] = found.map(p => {
-    const same = referenceKey(p) ? found.filter(x => referenceKey(x) === referenceKey(p)) : [];
-    return { payment: p, bill: bills.get(p.bill_id)!, method: moneyMethod(p.method), insurer: p.payer === "insurer",
-      together: same.length > 1 ? { count: same.length, amount: same.reduce((sum, x) => sum + x.amount_paise, 0) } : null };
+// Every payment recorded, newest first, dated by the day in India.
+export function collectionLines(snapshot: Snapshot): CollectionLine[] {
+  const bills = new Map(snapshot.bills.map(b => [b.id, b])), references = new Map<string, { count: number; amount: number }>();
+  const found = snapshot.payments.filter(p => !p.is_archived && bills.has(p.bill_id)).map(p => {
+    const method = moneyMethod(p.method), day = indiaDate(p.recorded_at), reference = p.transaction_id?.trim().toUpperCase();
+    const key = reference ? [day, method, reference].join(":") : "";
+    if (key) { const sum = references.get(key) ?? { count: 0, amount: 0 }; references.set(key, { count: sum.count + 1, amount: sum.amount + p.amount_paise }); }
+    return { payment: p, bill: bills.get(p.bill_id)!, method, insurer: p.payer === "insurer", day, key };
   });
-  // An insurer pays the bank directly, so its money never joins what the cashier collected.
-  const inView = (view: CollectionView) => lines.filter(l => view === "insurer" ? l.insurer : !l.insurer && (view === "customer" || l.method === view));
-  const total = (view: CollectionView) => { const rows = inView(view); return { count: rows.length, amount: rows.reduce((sum, l) => sum + l.payment.amount_paise, 0) }; };
-  return { lines, inView, total };
+  return found.map(({ key, ...line }) => ({ ...line, together: (references.get(key)?.count ?? 0) > 1 ? references.get(key)! : null }))
+    .sort((x, y) => Date.parse(y.payment.recorded_at) - Date.parse(x.payment.recorded_at) || x.payment.id.localeCompare(y.payment.id));
+}
+// Reversals are negative, so totals stay right. An insurer pays the bank directly, so its money
+// never joins what the cashier collected.
+export const linesInView = (lines: CollectionLine[], view: CollectionView | null) => lines.filter(l => view === null || (view === "insurer" ? l.insurer : !l.insurer && (view === "customer" || l.method === view)));
+export const linesTotal = (lines: CollectionLine[]) => lines.reduce((sum, l) => sum + l.payment.amount_paise, 0);
+
+const plain = (value?: string | null) => (value ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+// Finds a payment by reference, invoice, vehicle, customer or amount. "1,750" also finds 1,750.50, and
+// a combined amount from the bank finds every payment inside it.
+export function findPayments(lines: CollectionLine[], query: string): CollectionLine[] {
+  const text = query.trim().toLowerCase(), code = plain(query), amount = query.replace(/[₹,\s]/g, "");
+  if (!text) return lines;
+  const exact = /^\d+(\.\d{1,2})?$/.test(amount) ? Math.round(Number(amount) * 100) : null, wholeRupees = exact !== null && !amount.includes(".");
+  const isAmount = (paise: number) => exact !== null && (wholeRupees ? Math.trunc(Math.abs(paise) / 100) * 100 === exact : Math.abs(paise) === exact);
+  return lines.filter(({ payment: p, bill: b, together }) => isAmount(p.amount_paise) || (together !== null && isAmount(together.amount))
+    || b.customer_name.toLowerCase().includes(text)
+    // A decimal point means an amount: 750.50 is not a search for reference 75050.
+    || (Boolean(code) && !(exact !== null && !wholeRupees) && [p.transaction_id, b.invoice_reference, b.vehicle_no_display].some(v => plain(v).includes(code))));
+}
+
+export type BillView = "unpaid" | "paid" | "all";
+export type BillKind = "cash" | "credit" | "insurance";
+export const billKind = (b: DeskBill): BillKind => b.settlement && !b.settlement.revoked ? b.settlement.kind : "cash";
+export const billKindNames: Record<BillKind, string> = { cash: "Cash", credit: "Credit", insurance: "Insurance" };
+// Submitted bills, newest first. Cancelled bills and notes with no amount show under All only and
+// never count in a total.
+export function accountsBills(snapshot: Snapshot, filter: { kind?: BillKind | ""; advisor?: string; query?: string } = {}) {
+  const text = filter.query?.trim().toLowerCase() ?? "", at = (b: DeskBill) => Date.parse(b.uploads!.confirmed_at!);
+  const all = snapshot.bills.filter(b => b.uploads?.confirmed_at && (!filter.kind || billKind(b) === filter.kind) && (!filter.advisor || b.uploaded_by === filter.advisor)
+    && (!text || [b.token_number, b.customer_name, b.customer_reference, b.vehicle_no_display, b.vin, b.invoice_reference, b.job_card_reference, billType(b), b.field_confidence?.document?.billedTo].some(v => v?.toLowerCase().includes(text))))
+    .sort((x, y) => at(y) - at(x) || x.id.localeCompare(y.id));
+  const counted = all.filter(b => !isCancelled(b) && !isSupportingNote(b)), received = new Map<string, Payment[]>();
+  for (const p of snapshot.payments) received.set(p.bill_id, [...(received.get(p.bill_id) ?? []), p]);
+  const paid = new Set(counted.filter(b => isPaid(b, received.get(b.id) ?? [])).map(b => b.id));
+  const left = (b: DeskBill) => balance(b, received.get(b.id) ?? []) ?? 0, billed = (rows: DeskBill[]) => rows.reduce((sum, b) => sum + (b.amount_paise ?? 0), 0);
+  const views: Record<BillView, DeskBill[]> = { unpaid: counted.filter(b => !paid.has(b.id)), paid: counted.filter(b => paid.has(b.id)), all };
+  return { views, left, totals: { unpaid: views.unpaid.reduce((sum, b) => sum + left(b), 0), paid: billed(views.paid), all: billed(counted) },
+    unreadAmounts: views.unpaid.filter(b => b.amount_paise === null).length };
+}
+// What one bill is worth, who should pay it, and what is left.
+export function billMoney(bill: DeskBill, payments: Payment[]) {
+  const left = balance(bill, payments);
+  const share = (payer: "customer" | "insurer") => { const owed = payerBalance(bill, payments, payer) ?? 0, got = payments.filter(p => p.bill_id === bill.id && !p.is_archived && (p.payer || "customer") === payer).reduce((sum, p) => sum + p.amount_paise, 0); return { total: owed + got, left: owed }; };
+  return { billed: bill.amount_paise, received: bill.amount_paise === null || left === null ? 0 : bill.amount_paise - left, left: isCancelled(bill) ? 0 : left,
+    shares: billKind(bill) === "insurance" && bill.amount_paise !== null ? { customer: share("customer"), insurer: share("insurer") } : null };
 }
 
 export type CreditBill = { bill: DeskBill; left: number; days: number; dueDate: string; overdue: boolean };

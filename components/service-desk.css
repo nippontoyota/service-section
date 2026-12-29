@@ -63,7 +63,7 @@
 .sd-sidebar{padding:30px 20px;border-right:1px solid var(--sd-line);background:#fff;display:flex;flex-direction:column;gap:38px;position:sticky;top:0;height:100dvh;overflow-y:auto;min-width:0}
 .sd-sidebar>.sd-eyebrow{margin-top:8px;font-size:9px}
 .sd-sidebar nav{display:grid;gap:8px;margin-top:-20px}
-.sd-sidebar nav button{justify-content:flex-start;border:0;background:transparent;padding:13px 12px;font-size:12px;transition:background .15s ease,color .15s ease}
+.sd-sidebar nav button{justify-content:flex-start;text-align:left;border:0;background:transparent;padding:13px 12px;font-size:12px;transition:background .15s ease,color .15s ease}
 .sd-sidebar nav button[aria-current]{background:var(--sd-accent-wash);color:var(--sd-accent-ink)}
 .sd-sidebar nav button>span{margin-left:auto;font-size:11px}
 .sd-sidebar-bottom{margin-top:auto;display:grid;gap:9px;font-size:13px}
@@ -579,30 +579,102 @@
 .sd-credit-people li button > span:last-child { flex: 0 0 auto; text-align: right; }
 .sd-credit-people li small { display: block; }
 @media (max-width: 640px) { .sd-credit-people .sd-overdue { display: block; width: max-content; margin: 4px 0 0 auto; } }
-/* Accounts head: daily collections and unpaid credit. */
-.sd-money-tiles.sd-money-tiles { grid-template-columns: repeat(4, minmax(0,1fr)); gap: 12px; }
+/* Accounts head: daily collections, unpaid credit, all bills and the bill window. */
+.sd-money-tiles.sd-money-tiles { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px; }
 .sd-money-tiles .sd-metric.sd-metric { padding: 15px 16px; gap: 7px; }
-.sd-money-tiles .sd-metric > strong { font-size: 22px; letter-spacing: -.5px; }
-.sd-money-tiles .sd-metric:disabled { opacity: .55; transform: none; box-shadow: none; border-color: var(--sd-line); cursor: default; }
-.sd-day-picker > label { flex: 0 0 170px; }
-.sd-credit-tiles + .sd-credit-people { background: white; }
-.sd-credit-tiles.sd-money-tiles { grid-template-columns: repeat(2, minmax(0,1fr)); }
-.sd-app .sd-money-table { white-space: normal; }
-.sd-money-table td { vertical-align: top; overflow-wrap: anywhere; }
+.sd-money-tiles .sd-metric > strong { font-size: 24px; letter-spacing: -.5px; }
+.sd-money-tiles .sd-metric > span, .sd-money-tiles .sd-metric > small { font-size: 13px; }
+.sd-money-tiles + .sd-credit-people { background: white; }
+.sd-day-picker { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 16px; }
+.sd-day-picker > button { min-width: 44px; min-height: 44px; }
+.sd-day-picker > input { flex: 0 0 170px; min-height: 44px; padding: 9px 11px; font-size: 14px; }
+.sd-day-money { display: flex; flex-wrap: wrap; align-items: stretch; gap: 10px; margin-bottom: 22px; }
+.sd-app .sd-day-money button { flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px; text-align: left; font-variant-numeric: tabular-nums; }
+.sd-day-money button:disabled { cursor: default; opacity: 1; }
+.sd-day-money button[aria-pressed=true], .sd-bill-views button[aria-pressed=true] { background: var(--sd-accent-wash); border-color: var(--sd-accent); }
+.sd-app .sd-day-total { flex: 1 1 250px; padding: 14px 18px; }
+.sd-day-total > strong { font-size: clamp(28px, 3vw, 38px); letter-spacing: -1px; line-height: 1.2; }
+.sd-day-total > small, .sd-day-total > span { font-size: 13px; }
+.sd-day-methods { flex: 2 1 420px; display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); gap: 10px; }
+.sd-app .sd-day-method { padding: 9px 13px; }
+.sd-day-method > span { font-size: 13px; }
+.sd-day-method > strong { font-size: 16px; }
+.sd-day-method.is-insurer { border-style: dashed; }
+.sd-bill-views { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 10px; margin-bottom: 18px; }
+.sd-app .sd-bill-views button { flex-direction: column; align-items: flex-start; gap: 2px; padding: 12px 16px; text-align: left; font-variant-numeric: tabular-nums; }
+.sd-bill-views strong { font-size: 24px; }
+.sd-bill-views small { overflow-wrap: anywhere; }
+.sd-list-tools { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; flex: 1 1 380px; }
+.sd-list-tools .sd-search { flex: 1 1 240px; width: auto; }
+.sd-accounts .sd-search input, .sd-bill-tools select { font-size: 14px; }
+.sd-bill-tools > label:not(.sd-search) { flex: 0 1 190px; min-width: 0; font-size: 13px; }
+.sd-bill-tools { align-items: flex-end; }
+.sd-bill-tools .sd-search { flex: 1 1 260px; max-width: none; width: auto; min-height: 44px; }
+.sd-found-elsewhere { margin: 0; padding: 12px 20px; background: #fff3dc; color: #6f500f; font-size: 14px; }
+.sd-show-more { display: flex; justify-content: center; padding: 16px; }
+.sd-accounts .sd-ledger-footer, .sd-accounts .sd-eyebrow { font-size: 12px; }
+.sd-app .sd-money-table { white-space: normal; font-size: 14px; }
+.sd-app .sd-money-table th { font-size: 12px; }
+.sd-app .sd-money-table td { padding: 14px 20px; }
+.sd-app .sd-money-table td small { font-size: 12.5px; margin-top: 3px; }
+.sd-money-table .sd-invoice.sd-invoice { font-size: 14px; text-align: left; }
+.sd-money-table .sd-status { font-size: 12px; }
+/* The usual amount font slashes every zero, which reads like a struck-out figure in a long list. */
+.sd-accounts .sd-money, .sd-bill-state ~ * .sd-money { font-family: inherit; font-size: 15px; letter-spacing: 0; font-variant-numeric: tabular-nums; }
+.sd-accounts .sd-money small { font-weight: 400; }
+.sd-money-table td:nth-child(2) { min-width: 165px; }
+.sd-money-table td { vertical-align: top; overflow-wrap: break-word; }
 .sd-money-table td small { display: block; }
+.sd-money-table td:nth-child(3) { min-width: 150px; }
 .sd-money-table th:last-child, .sd-money-table td:last-child { text-align: right; white-space: nowrap; }
+.sd-money-table tr.is-cancelled .sd-money { text-decoration: line-through; color: var(--sd-muted); }
+.sd-status.is-cancelled { background: #eeeef1; color: #55555e; }
 .sd-ledger .sd-section-heading .sd-actions { margin: 0; }
-@media(max-width:1000px) { .sd-money-tiles.sd-money-tiles { grid-template-columns: repeat(2, minmax(0,1fr)); } }
+.sd-bill-state { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin: 16px 0; }
+.sd-bill-state .sd-status { font-size: 13px; }
+.sd-bill-money { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); margin: 0 0 14px; border: 1px solid var(--sd-line); border-radius: 10px; }
+.sd-bill-money > div { padding: 14px 16px; min-width: 0; }
+.sd-bill-money > div + div { border-left: 1px solid var(--sd-line); }
+.sd-bill-money dt, .sd-bill-shares dt { font-size: 13px; color: var(--sd-muted); }
+.sd-bill-money dd { margin: 4px 0 0; font-size: 21px; font-weight: 700; letter-spacing: -.4px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.sd-bill-money .is-owed dd { color: #9b1018; }
+.sd-bill-shares { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 14px; margin: 0 0 18px; padding: 0 16px; }
+.sd-bill-shares dd { margin: 3px 0 0; font-size: 15px; font-weight: 650; }
+.sd-payment .sd-muted { font-weight: 400; }
 @media(max-width:760px) {
-  .sd-money-tiles .sd-metric > strong { font-size: 18px; }
+  /* Everything above the list is kept short, so the first payments show without scrolling. */
+  .sd-header:has(~ .sd-accounts) { flex-flow: row nowrap; align-items: center; gap: 12px; margin: 14px 0 12px; }
+  .sd-header:has(~ .sd-accounts) :is(p, .sd-eyebrow) { display: none; }
+  .sd-header:has(~ .sd-accounts) h1 { margin: 0; }
+  .sd-day-picker { margin-bottom: 10px; }
+  .sd-day-picker > input { flex: 1 1 130px; min-width: 0; }
+  .sd-day-money { gap: 8px; margin-bottom: 12px; }
+  .sd-app .sd-day-total { flex-basis: 100%; padding: 9px 14px; gap: 0; }
+  .sd-day-total > strong { font-size: 26px; }
+  .sd-day-methods { flex-basis: 100%; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 6px; }
+  .sd-app .sd-day-method { padding: 7px 9px; justify-content: flex-start; gap: 0; }
+  .sd-day-method > span { font-size: 12px; }
+  .sd-day-method > strong { font-size: 14px; letter-spacing: -.3px; }
+  .sd-day-method > small { display: none; }
+  .sd-money-tiles .sd-metric > strong { font-size: 19px; }
+  .sd-app .sd-bill-views button { padding: 10px; }
+  .sd-bill-views strong { font-size: 20px; }
+  .sd-accounts .sd-section-heading { padding: 14px 16px; gap: 10px; }
+  .sd-accounts .sd-section-heading h2 { margin-top: 4px; }
+  .sd-accounts .sd-search { flex: 1 1 100%; max-width: none; }
+  .sd-accounts .sd-list-tools { flex: 0 1 auto; width: 100%; justify-content: flex-start; }
+  .sd-accounts .sd-bill-tools { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .sd-accounts .sd-bill-tools > * { width: 100%; }
+  .sd-bill-tools > .sd-search { grid-column: 1 / -1; }
   .sd-money-table thead { display: none; }
   .sd-money-table, .sd-money-table tbody { display: block; }
   .sd-money-table tr { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 8px 14px; padding: 14px 16px; border-bottom: 1px solid var(--sd-line); }
   .sd-app .sd-money-table td { padding: 0; border: 0; }
-  .sd-money-table td:nth-child(2) { grid-area: 2 / 1; }
-  .sd-money-table td:nth-child(3) { grid-area: 2 / 2; text-align: right; }
+  .sd-money-table td:nth-child(2) { grid-area: 2 / 1; min-width: 0; }
+  .sd-money-table td:nth-child(3) { grid-area: 2 / 2; text-align: right; min-width: 0; max-width: 46vw; }
   .sd-money-table td:last-child { grid-area: 1 / 2; }
-  .sd-ledger .sd-section-heading:has(+ .sd-money-table) { flex-wrap: wrap; }
+  .sd-bill-money dd { font-size: 16px; }
+  .sd-bill-money > div { padding: 11px 10px; }
 }
 .sd-tl-more { flex: 1 0 100%; margin: 0; font-size: 12px; }
 .sd-overdue { display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 6px; background: #fdecec; color: #9b1018; }
