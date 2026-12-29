@@ -81,6 +81,17 @@ export function cashierRows(snapshot: Snapshot, tab: string, day: string, query:
     return inView && ((tab !== "overview" && tab !== "daily") || submittedDay(b) === day);
   });
 }
+// Receivables: a customer's unpaid credit bills together, placed where the first of them falls.
+// The insurer owes an insurance bill, so those (and paid bills found by a search) stay on their own.
+export function receivableGroups(rows: DeskBill[], payments: Payment[]) {
+  const groups = new Map<string, DeskBill[]>();
+  for (const b of rows) {
+    const unpaidCredit = b.settlement?.kind === "credit" && !isCancelled(b) && (payerBalance(b, payments) || 0) > 0;
+    const key = unpaidCredit ? "customer:" + (b.customer_id || customerKey(b)) : "bill:" + b.id;
+    groups.set(key, [...(groups.get(key) ?? []), b]);
+  }
+  return [...groups.values()];
+}
 export function rupees(value: string) {
   if (!/^\d+(\.\d{1,2})?$/.test(value.trim())) throw new Error("Enter a valid amount with up to two decimal places");
   const [whole, fraction = ""] = value.trim().split(".");

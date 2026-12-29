@@ -164,6 +164,7 @@
 .sd-ledger .sd-customer-group button{width:100%;justify-content:flex-start!important;border:0!important;border-radius:0!important;padding:13px 20px!important;background:transparent!important;text-align:left}
 .sd-ledger .sd-customer-group button>span{font-size:10px;color:var(--sd-muted);font-weight:400}
 .sd-ledger .sd-customer-group button>b{margin-left:auto;font-size:12px}
+.sd-app .sd-grouped-bill td:first-child{box-shadow:inset 4px 0 0 var(--sd-line);padding-left:36px}
 .sd-full-total{display:flex;align-items:center;justify-content:space-between}
 .sd-related{margin-top:24px;border:1px solid var(--sd-line);border-radius:10px;padding:18px;background:var(--sd-subtle)}
 .sd-related>h3{margin-top:0}
@@ -255,6 +256,10 @@
 .sd-ledger .sd-customer-group button{flex-wrap:wrap;white-space:normal;gap:8px}
 .sd-ledger .sd-customer-group button>strong{min-width:0;flex:1 1 180px}
 .sd-ledger .sd-customer-group button>b{overflow-wrap:anywhere}
+/* The amount owed stays beside the name, so a narrow screen never hides it. */
+.sd-ledger .sd-owed-group button{gap:6px 14px}
+.sd-ledger .sd-owed-group button>strong{flex:0 1 auto}
+.sd-ledger .sd-owed-group button>b{margin-left:0}
 .sd-trend{flex-wrap:wrap}
 .sd-trend .sd-bar{min-width:40px}
 @media(min-width:761px) and (max-width:960px){

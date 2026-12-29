@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { fixtureSnapshot } from "./test-fixtures";
 import { balance, cashierDailyReport, indiaDate, isPaid, type DeskBill } from "./desk";
-import { cashierRows, demoSettlement, normalizeSettlementRequest, payerBalance, releaseCleared, rupees, sameCustomerBills, sameVehicleBills } from "./settlement";
+import { cashierRows, demoSettlement, normalizeSettlementRequest, payerBalance, receivableGroups, releaseCleared, rupees, sameCustomerBills, sameVehicleBills } from "./settlement";
 import { demoAction } from "./desk-demo";
 import { gatePassDocument } from "./gate-pass-document";
 
@@ -53,6 +53,21 @@ test("a freshly TL-approved, unacknowledged bill still appears so the cashier ca
  assert.ok(cashierRows(data, "receivables", "2026-11-20", "").some(b => b.id === bill.id), "still visible once acknowledged");
  bill.settlement = { ...bill.settlement, state: "pending", acknowledged_at: undefined };
  assert.equal(cashierRows(data, "receivables", "2026-11-20", "").some(b => b.id === bill.id), false, "a bill still awaiting TL approval stays hidden from the cashier");
+});
+
+test("receivables keep one customer's unpaid credit together and everything else apart", () => {
+ const base = fixtureSnapshot().bills[0];
+ const bill = (id: string, customer: string | undefined, kind: "credit" | "insurance" | null, extra: Partial<DeskBill> = {}): DeskBill => ({ ...base, id, customer_id: customer, customer_reference: null, amount_paise: 100000, customer_share_paise: null,
+  settlement: kind && { id: "s-" + id, number: 1, kind, state: "approved", details: {}, revoked: false, created_at: "2026-12-01T00:00:00Z", recorded_by: null }, ...extra });
+ const ids = (rows: DeskBill[], payments: Parameters<typeof receivableGroups>[1] = []) => receivableGroups(rows, payments).map(g => g.map(b => b.id));
+ const rows = [bill("a1", "A", "credit"), bill("b1", "B", "credit"), bill("ins", "A", "insurance"), bill("a2", "A", "credit", { vehicle_no_display: "KL 01 ZZ 9999" }), bill("cash", "A", null)];
+ assert.deepEqual(ids(rows), [["a1", "a2"], ["b1"], ["ins"], ["cash"]], "placed at the first bill, across vehicles");
+ assert.deepEqual(ids(rows).flat().sort(), rows.map(b => b.id).sort(), "every bill is listed exactly once");
+ const paid = [{ ...fixtureSnapshot().payments[0], bill_id: "a2", payer: "customer" as const, amount_paise: 100000, is_archived: false }];
+ assert.deepEqual(ids(rows, paid), [["a1"], ["b1"], ["ins"], ["a2"], ["cash"]], "a paid bill found by a search is not counted as owed");
+ assert.deepEqual(ids(rows, [{ ...paid[0], amount_paise: 40000 }])[0], ["a1", "a2"], "part paid is still owed");
+ assert.deepEqual(ids([bill("x", undefined, "credit", { customer_name: "SAME NAME", vehicle_no_display: "KL01AA1111", vin: "" }), bill("y", undefined, "credit", { customer_name: "SAME NAME", vehicle_no_display: "KL02BB2222", vin: "" })]), [["x"], ["y"]], "the same name alone is not the same customer");
+ assert.deepEqual(ids([]), []);
 });
 
 test("legacy insurance release permission is preserved and respects payment reversal", () => {
