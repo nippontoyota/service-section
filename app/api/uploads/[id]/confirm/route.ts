@@ -1,7 +1,8 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { AuthenticationError, requireRole } from "@/lib/supabase-server";
 import { tokenNumber, uploaderRoles } from "@/lib/desk";
 import { normalizeReplacements } from "@/lib/cancellation";
+import { notifyCancellations } from "@/lib/notify";
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   try {
@@ -45,6 +46,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       console.error("Upload confirmation failed:", error.code, error.message);
       return NextResponse.json({ error: "Submission is temporarily unavailable. Please try again or contact your centre administrator." }, { status: error.code === "PGRST202" ? 503 : 500 });
     }
+    if (Object.values(replacements ?? {}).some(Boolean)) after(() => notifyCancellations(service, id));
     return NextResponse.json({ upload: data }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Could not confirm upload";

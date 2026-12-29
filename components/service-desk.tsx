@@ -27,6 +27,8 @@ import { unpaidCredit } from "@/lib/accounts";
 import { billGroupDepartments, demoDeclareBillGroups, demoReleaseBillGroup, isBillGroupWaiting, validateDeclaration, type BillGroupDeclaration } from "@/lib/bill-group";
 import { cancelOwner, cancelsDepartment, demoCancelBill, demoKeepBill, demoReplaceBills, demoSetCanceller, pdfAlreadySubmitted, replacedBy, validateReplacement, type ReplacementChoice } from "@/lib/cancellation";
 import { CancelBillButton, CancellationRequests, ReplacementNotice, ReplacementQuestion } from "./cancellation";
+import { NotificationMenuButton, NotificationPanel, usePhoneNotifications } from "./phone-notifications";
+import { disablePhone } from "@/lib/phone-notifications";
 import { billSectionLabels, sectionBills, type BillSection } from "@/lib/bill-sections";
 import "./service-desk.css";
 
@@ -66,7 +68,7 @@ const readDemo = (): Snapshot => {
   return upgraded;
 };
 
-export function ServiceDesk({ demo, ready, initial, initialError = "" }: { demo: boolean; ready: boolean; initial?: { profile: Staff; snapshot?: Snapshot }; initialError?: string }) {
+export function ServiceDesk({ demo, ready, initial, initialError = "", openBill }: { demo: boolean; ready: boolean; initial?: { profile: Staff; snapshot?: Snapshot }; initialError?: string; openBill?: string }) {
   const [profile, setProfile] = useState<Staff | null>(initial?.profile ?? null);
   const [data, setData] = useState<Snapshot>(initial?.snapshot ?? empty);
   const [busy, setBusy] = useState(false);
@@ -97,7 +99,10 @@ export function ServiceDesk({ demo, ready, initial, initialError = "" }: { demo:
   const [gateLinks, setGateLinks] = useState<Record<string, string>>({});
   const [gateQr, setGateQr] = useState<Record<string, string>>({});
   const [paymentForm, setPaymentForm] = useState<{ billId: string; kind: "insurance" | "credit" } | null>(null);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  // A bill a phone notification asked for. It waits here through sign-in until the bill has arrived.
+  const opened = initial?.snapshot?.bills.some(b => b.id === openBill) ? openBill! : null;
+  const wanted = useRef<string | null>(opened ? null : openBill ?? null);
+  const [selectedId, setSelectedId] = useState<string | null>(opened);
   const [pdfUrl, setPdfUrl] = useState("");
   const [files, setFiles] = useState<UploadFile[]>(() => isUploaderRole(initial?.profile.role) && initial?.snapshot ? restoreDrafts(initial.snapshot) : []);
   const preview = files.flatMap(f => f.bills);
@@ -129,6 +134,11 @@ export function ServiceDesk({ demo, ready, initial, initialError = "" }: { demo:
       setPhones({}); setGateLinks({}); setGatePages({}); setGateDocuments({}); setTokens({}); setBillGroupChoice({}); setReplacementChoice({}); setAdvisor("");
       setTab(homeTab(user, demo));
       profileId.current = user?.id;
+    }
+    if (wanted.current && user && !user.must_change_password) {
+      if (snapshot.bills.some(b => b.id === wanted.current)) { pdfRequest.current++; setSelectedId(wanted.current); setPdfUrl(""); setPdfLoading(false); setPdfError(""); }
+      else setNotice(isBillSide(user) ? "That notification is for your other workspace. Switch to it in the menu to see it." : "That request is no longer waiting, or this account cannot open it.");
+      wanted.current = null;
     }
     const recoveringUncertain = uncertain.current;
     if (isUploaderRole(user?.role) && !batchLock.current) setFiles(current => {
@@ -212,6 +222,22 @@ export function ServiceDesk({ demo, ready, initial, initialError = "" }: { demo:
     if (initialFetch.current) { initialFetch.current = false; listener(true); }
     return () => { window.removeEventListener("storage", storage); window.clearInterval(timer); };
   }, [refresh, feedback.lock, profile, demo, acceptSnapshot]);
+  const phone = usePhoneNotifications(profile, Boolean(profile && isBillSide(profile)), demo);
+  useEffect(() => { if (openBill) window.history.replaceState(null, "", "/"); }, [openBill]);
+  // A notification tapped while BillDesk is already open.
+  useEffect(() => {
+    const worker = navigator.serviceWorker;
+    if (!worker || demo) return;
+    const tapped = (event: MessageEvent) => {
+      if (event.data?.type !== "billdesk-open" || typeof event.data.bill !== "string") return;
+      wanted.current = event.data.bill;
+      // Mid-save, the refresh that follows the save opens it instead.
+      if (!profile || authLock.current || batchLock.current || feedback.lock.current || uncertain.current) return;
+      void refresh().catch(e => { setNotice(e.message); setRefreshError(e.message); });
+    };
+    worker.addEventListener("message", tapped);
+    return () => worker.removeEventListener("message", tapped);
+  }, [demo, profile, refresh, feedback.lock]);
   useEffect(() => { if (!demo && profile?.role === "security" && !profile.must_change_password) window.location.replace("/security"); }, [profile, demo]);
   useEffect(() => () => clearPreviews(), [clearPreviews]);
   useEffect(() => {
@@ -285,7 +311,7 @@ export function ServiceDesk({ demo, ready, initial, initialError = "" }: { demo:
     if (!feedback.begin("Signing out…")) { authLock.current = false; setAuthTransition(null); return; }
     refreshVersion.current++;
     try {
-      if (!demo) await api("/api/auth/logout", {});
+      if (!demo) { await api("/api/auth/logout", {}); await disablePhone(false).catch(() => {}); }
       refreshVersion.current++;
       sessionStorage.removeItem("desk-demo-user"); setProfile(null); setData(empty); setSelectedId(null); clearPreviews(); profileId.current = undefined; setFiles([]); setTokens({}); setBillGroupChoice({}); setReplacementChoice({}); setUploadOpen(false); setShowPassword(false); setNotice(""); setStaffPassword("");
       setPhones({}); setGateLinks({}); setGatePages({}); setGateDocuments({});
@@ -824,12 +850,13 @@ export function ServiceDesk({ demo, ready, initial, initialError = "" }: { demo:
       {profile.role === "cashier" && <button aria-current={tab === "daily" ? "page" : undefined} onClick={() => { setTab("daily"); setQuery(""); setCustomerFilter(null); }}><LayoutDashboard size={19}/>Daily report<span>{cashierRows(visible, "daily", analyticsDay, "").length}</span></button>}
       {profile.role === "accounts_head" && <button aria-current={tab === "insurer_collections" ? "page" : undefined} onClick={() => { setTab("insurer_collections"); setQuery(""); setCustomerFilter(null); }}><FileText size={19}/>Insurer collections<span>{insurerCollectionsList.length}</span></button>}
       {profile.role === "super_admin" && <><button aria-current={tab === "staff" ? "page" : undefined} onClick={() => setTab("staff")}><Users size={19}/>Staff accounts</button><button aria-current={tab === "activity" ? "page" : undefined} onClick={() => setTab("activity")}><ShieldCheck size={19}/>Activity log</button></>}
-    </nav><div className="sd-sidebar-bottom"><span className="sd-retained"><ShieldCheck size={18}/>Permanent bill history</span><strong>{profile.full_name}</strong><small>{isBillSide(profile) ? "" : profile.staff_id + " · "}{jobTitle(profile)}</small><button className="sd-plain" disabled={busy || Boolean(authTransition)} onClick={() => void logout()}><LogOut size={16}/>Sign out</button></div></DeskSidebar>
+    </nav><div className="sd-sidebar-bottom"><span className="sd-retained"><ShieldCheck size={18}/>Permanent bill history</span><strong>{profile.full_name}</strong><small>{isBillSide(profile) ? "" : profile.staff_id + " · "}{jobTitle(profile)}</small><NotificationMenuButton phone={phone}/><button className="sd-plain" disabled={busy || Boolean(authTransition)} onClick={() => void logout()}><LogOut size={16}/>Sign out</button></div></DeskSidebar>
     <main className="sd-main"><OperationStatus operation={feedback.operation}/>
       {demo && <div className="sd-demo-banner">LOCAL PDF WORKSPACE <span>Supplied PDFs and local uploads · no Supabase connection</span></div>}
       <header className="sd-header"><div><span className="sd-eyebrow">BILLDESK / {jobTitle(profile).toUpperCase()}</span><h1>{onCancelTab ? cancelTab === "other_bills" ? "Counter sale and BP bills." : `Every ${cancelDepartment} bill.` : tab === "all_bills" ? "Every branch bill." : reviewer ? "Review. Approve. Follow up." : tab === "staff" ? "Your people. Their access." : tab === "activity" ? "A record of every action." : tab === "archive" ? "Archive" : tab === "receivables" ? "Receivables" : tab === "daily" ? "Daily report" : tab === "insurer_collections" ? "Insurer collections" : tab === "collections" ? "Daily collections" : tab === "unpaid_credit" ? "Unpaid credit" : tab === "bills" ? profile.role === "accounts_head" ? "All bills" : "The bill archive." : isUploaderRole(profile.role) ? "Prepare bills for payment." : "Overview"}</h1><p>{onCancelTab ? cancelTab === "other_bills" ? "Bills from these departments that you can cancel." : `Submitted ${cancelDepartment} bills for your branch, which you can cancel.` : tab === "all_bills" ? "All cash, insurance and credit bills for your branch." : isUploaderRole(profile.role) ? "Choose a PDF. Amounts and details are read automatically." : profile.role === "cashier" ? tab === "archive" ? "Paid bills and supporting documents." : tab === "receivables" ? "Collect outstanding insurance and credit balances, and record follow-ups." : tab === "daily" ? "Everything submitted on this date — pending and paid." : "Today’s submissions. Search to find bills from any date." : reviewer ? "Approve insurance and credit requests, then track payment recovery." : tab === "insurer_collections" ? "Insurance bills with a share still due from the insurer, paid direct to the bank." : tab === "collections" ? "Money recorded in BillDesk each day, to match with the cash box, card machine and bank." : tab === "unpaid_credit" ? "Approved credit that has not been paid yet, and who is responsible for it." : profile.role === "accounts_head" ? "Every submitted bill in your branch, and what is still owed." : "Track paid bills, unpaid bills, and bills awaiting approval."}</p></div><button className="sd-secondary" disabled={busy} onClick={() => void perform(refreshStatus)}>Refresh</button></header>
       {(refreshError || needsRefresh) && <div className="sd-notice" role="alert">{needsRefresh ? "Result uncertain. Refresh status before retrying." : refreshError}<button disabled={busy} onClick={() => void perform(refreshStatus)}>Retry refresh</button></div>}
       {notice && <div className="sd-notice" role="status">{notice.includes("WhatsApp") && <WhatsAppIcon/>}{notice}<button aria-label="Dismiss message" onClick={() => setNotice("")}><X size={16}/></button></div>}
+      <NotificationPanel phone={phone} cancelsOnly={!reviewer}/>
       <CancellationRequests snapshot={visible} actor={profile} busy={busy || needsRefresh} onSubmit={action} onSelect={selectBill}/>
       {tab === "staff" && profile.role === "super_admin" ? <section className="sd-panel">
         {!demo && <><h2>Create a branch</h2><form className="sd-staff-form" onSubmit={e => { e.preventDefault(); const f = new FormData(e.currentTarget); void action({ action: "create_branch", code: String(f.get("code")).trim().toUpperCase(), name: f.get("name") }); e.currentTarget.reset(); }}>

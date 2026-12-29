@@ -734,3 +734,9 @@
 .sd-advisor-list .sd-trend:first-child{padding-top:0}
 .sd-advisor-list .sd-trend:last-child{padding-bottom:0}
 @media(max-width:760px){.sd-tl-insights-grid{grid-template-columns:1fr}}
+.sd-phone-panel{display:flex;gap:14px;align-items:flex-start;margin-bottom:18px;border-left:4px solid var(--sd-accent)}
+.sd-phone-panel>svg{flex:none;margin-top:2px}
+.sd-phone-panel>div{flex:1;min-width:0}
+.sd-phone-panel h2,.sd-phone-panel p,.sd-phone-panel ol{margin:0 0 8px}
+.sd-phone-panel ol{padding-left:20px}
+.sd-phone-panel .sd-actions{margin-top:12px}

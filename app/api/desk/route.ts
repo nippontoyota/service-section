@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { AuthenticationError, requireStaff, startSession } from "@/lib/supabase-server";
 import { hashPassword } from "@/lib/password";
 import { loadDesk } from "@/lib/desk-session";
@@ -8,6 +8,7 @@ import { approvalActions, normalizeApprovalRequest } from "@/lib/approval";
 import { normalizeSettlementRequest } from "@/lib/settlement";
 import { cancelsDepartment } from "@/lib/cancellation";
 import { hasTwoSides } from "@/lib/bill-side";
+import { notifyRequest } from "@/lib/notify";
 export const runtime = "nodejs";
 export const maxDuration = 60;
 const json = (value: unknown, status = 200) => NextResponse.json(value, { status, headers: { "Cache-Control": "no-store" } });
@@ -39,6 +40,7 @@ export async function POST(request: Request) {
       const payload = normalizeApprovalRequest(body);
       const { error } = await service.rpc("app_approval_action", { staff: user.id, request_id: payload.requestId, payload });
       if (error) throw new Error(error.code === "PGRST202" ? "Apply the Team Leader migration before using this workflow." : error.message);
+      if (payload.action === "submit_request" && payload.settlementId) after(() => notifyRequest(service, payload.settlementId!));
     } else if (body.action === "find_employee") {
       if (!isUploaderRole(profile.role) && !reviewsRequests(profile)) throw new Error("Advisor or Team Leader role required");
       if (typeof body.employeeId !== "string" || body.employeeId.length > 40) throw new Error("Employee ID required");

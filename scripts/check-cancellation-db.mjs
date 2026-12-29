@@ -345,6 +345,55 @@ await check_("a Service Manager and a BP Manager approve and cancel within their
   await db.query("update profiles set can_approve=false where id=$1", [staff.cTl]); await change("cTl", "service_manager"); assert.deepEqual(await profile("cTl"), { role: "team_leader", manager: true, can_approve: true });
   await assert.rejects(db.query("update profiles set manager=true where id=$1", [staff.cSa]), /profiles_manager_role/);
 });
+await check_("phone notifications reach exactly the people who can act", async () => {
+  const branch = (await one("insert into branches(code,name) values('PPP1','PPP1') returning id")).id, other = (await one("insert into branches(code,name) values('PPP2','PPP2') returning id")).id;
+  const account = async (key, role, at = branch) => { staff[key] = (await one("select app_staff_account($1,'create_staff',null,$6,$2,$3,$4,null,$5) id", [staff.admin, "p_" + key.toLowerCase(), key, role, at, "scrypt$32768$8$3$" + "0".repeat(32) + "$" + "0".repeat(128)])).id; };
+  for (const [key, role] of [["pTl", "team_leader"], ["pSm", "service_manager"], ["pBpm", "bp_manager"], ["pBptl", "bp_team_leader"], ["pSa", "service_advisor"], ["pBp", "service_advisor_bp"], ["pAcc", "accessories"], ["pCs", "counter_sale"], ["pCash", "cashier"]]) await account(key, role);
+  await account("qTl", "team_leader", other); await account("qSa", "service_advisor", other);
+  const session = "a".repeat(64), url = key => "https://fcm.googleapis.com/" + key;
+  const save = async (key, endpoint = url(key), hash = session) => (await one("select app_save_push($1,$2,$3,'k','a') ok", [staff[key], hash, endpoint])).ok;
+  const everyone = ["pTl", "pSm", "pBpm", "pBptl", "qTl"];
+  for (const key of everyone) assert.equal(await save(key), true, key);
+  for (const key of ["pSa", "pBp", "pAcc", "pCs", "pCash", "admin", "accounts"]) assert.equal(await save(key), false, key);
+  const names = phones => phones.map(p => p.endpoint.split("/").at(-1)).sort();
+  const told = async b => { const s = await caseOf(b), r = (await one("select app_push_request($1) r", [s.id])).r; return r && { ...r, phones: names(r.phones) }; };
+  const pending = async (by, amount = 100000) => { const b = await submit(by, { amount }); await credit([b]); return b; };
+  for (const [by, who] of [["pSa", ["pSm", "pTl"]], ["pAcc", ["pSm", "pTl"]], ["pCs", ["pSm", "pTl"]], ["pBp", ["pBpm", "pSm", "pTl"]], ["qSa", ["qTl"]]]) {
+    const b = await pending(by, 3226000); assert.equal(await told(b), null, "a draft tells nobody");
+    await step(by, "submit_request", b);
+    assert.deepEqual(await told(b), { kind: "credit", amount_paise: 3226000, by, bill_id: b.id, phones: who }, by);
+    const leader = by === "qSa" ? "qTl" : "pSm"; await step(leader, "return_request", b, { reason: "x" }); assert.equal(await told(b), null, "a returned request tells nobody");
+    const s = await caseOf(b); await step(by, "submit_request", b); assert.deepEqual((await told(b)).phones, who, "sent again"); assert.ok(s);
+  }
+  // Oversight, disabled and re-passworded accounts stop at once.
+  const b = await pending("pBp"); await step("pBp", "submit_request", b);
+  await db.query("update profiles set can_approve=false where id=$1", [staff.pTl]); assert.deepEqual((await told(b)).phones, ["pBpm", "pSm"]); assert.equal(await save("pTl"), false);
+  await db.query("update profiles set can_approve=true where id=$1", [staff.pTl]); assert.deepEqual((await told(b)).phones, ["pBpm", "pSm"]); await save("pTl");
+  await db.query("select app_staff_account(actor=>$1,operation=>'toggle_staff',target=>$2,enabled=>false,branch_id=>null)", [staff.admin, staff.pSm]); assert.deepEqual((await told(b)).phones, ["pBpm", "pTl"]);
+  await db.query("select app_staff_account(actor=>$1,operation=>'toggle_staff',target=>$2,enabled=>true,branch_id=>null)", [staff.admin, staff.pSm]); assert.deepEqual((await told(b)).phones, ["pBpm", "pTl"], "not brought back silently"); await save("pSm");
+  await db.query("select app_staff_account(actor=>$1,operation=>'reset_staff',target=>$2,new_hash=>$3,branch_id=>null)", [staff.admin, staff.pTl, "scrypt$32768$8$3$" + "1".repeat(32) + "$" + "1".repeat(128)]); assert.deepEqual((await told(b)).phones, ["pBpm", "pSm"]); await save("pTl");
+  // A shared phone belongs to whoever used it last.
+  await save("pSm", url("pTl")); assert.equal((await one("select staff_id from push_subscriptions where endpoint=$1", [url("pTl")])).staff_id, staff.pSm);
+  assert.equal(await save("pCash", url("pTl")), false); assert.equal(await one("select 1 from push_subscriptions where endpoint=$1", [url("pTl")]), undefined); await save("pTl");
+  for (let i = 0; i < 7; i++) await save("qTl", url("many" + i)); assert.equal((await one("select count(*)::int n from push_subscriptions where staff_id=$1", [staff.qTl])).n, 5);
+  assert.ok(await one("select 1 from push_subscriptions where endpoint=$1", [url("many6")]));
+
+  // A leader who also makes bills is not told about their own request, though the others are.
+  await db.query("select app_set_makes_bills($1,$2,true)", [staff.admin, staff.pBpm]); staff.pSide = (await one("select id from profiles where bills_for=$1", [staff.pBpm])).id;
+  const own = await pending("pSide"); await step("pSide", "submit_request", own); assert.deepEqual((await told(own)).phones, ["pSm", "pTl"]);
+
+  // A replaced bill tells whoever cancels it.
+  const replaced = async (by, options = {}) => { const customer = options.customer ?? "P" + by, old = await submit(by, { customer, amount: 777700 }); if (options.before) await options.before(customer); const next = await draft(by, { customer, amount: 777700 });
+    const ask = async () => (await one("select app_push_cancellations($1) r", [next.upload])).r;
+    await confirm(next, { replacements: { [next.id]: old.id } }); const [r, ...rest] = await ask(); assert.equal(rest.length, 0); assert.equal(r.bill_id, old.id); assert.equal(r.by, by); return { old, ask, phones: names(r.phones) }; };
+  assert.deepEqual((await replaced("pSa")).phones, ["pSm", "pTl"]); assert.deepEqual((await replaced("pCs")).phones, ["pSm", "pTl"]);
+  const bp = await replaced("pBp"); assert.deepEqual(bp.phones, ["pBpm", "pBptl"]);
+  assert.deepEqual((await replaced("pBp", { customer: "PMIX", before: customer => submit("pSa", { customer, amount: 5000 }) })).phones, ["pSm", "pTl"]);
+  assert.deepEqual((await replaced("pAcc")).phones, [], "an accessories bill is not a leader's to cancel");
+  await cancel("pBptl", bp.old); assert.deepEqual(await bp.ask(), []);
+  const plain = await submit("pSa"); assert.deepEqual((await one("select app_push_cancellations($1) r", [plain.upload])).r, []);
+  await db.query("select app_set_makes_bills($1,$2,false)", [staff.admin, staff.pBpm]);
+});
 await check_("no function in the schema is open to the public API key", async () => {
   const open = (await db.query(`select p.oid::regprocedure::text f from pg_proc p where p.pronamespace='public'::regnamespace
     and not exists(select 1 from pg_depend d where d.objid=p.oid and d.deptype='e')
