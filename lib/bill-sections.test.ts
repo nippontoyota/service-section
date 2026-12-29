@@ -3,7 +3,7 @@ import test from "node:test";
 import { fixtureSnapshot } from "./test-fixtures";
 import { indiaDate } from "./desk";
 import { submittedDay } from "./settlement";
-import { sectionBills } from "./bill-sections";
+import { dashboardViews, sectionBills } from "./bill-sections";
 
 const flatten = (groups: ReturnType<typeof sectionBills>["today"]) => groups.flatMap(g => g.bills);
 
@@ -40,6 +40,21 @@ test("past bills split into pending and completed by payment/approval state", ()
   const sections = sectionBills([a, b], data.payments);
   assert.ok(flatten(sections.pastCompleted).some(x => x.id === a.id));
   assert.ok(flatten(sections.pastPending).some(x => x.id === b.id));
+});
+
+test("the dashboard counts a bill paid on its first day as completed, and today's unpaid bill as pending", () => {
+  const base = fixtureSnapshot().bills[0], now = new Date().toISOString(), yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+  const bill = (id: string, confirmed_at: string | null, extra: Partial<typeof base> = {}) => ({ ...base, id, amount_paise: 50000, approval_status: "pending" as const, cancelled_at: null, settlement: null, uploads: { original_filename: "t.pdf", confirmed_at }, ...extra });
+  const paidExtra = { approval_status: "approved" as const };
+  const bills = [bill("paid-today", now, paidExtra), bill("due-today", now), bill("draft", null), bill("part-today", now, paidExtra), bill("cancelled-today", now, { cancelled_at: now }), bill("paid-before", yesterday, paidExtra), bill("due-before", yesterday)];
+  const pay = (bill_id: string, amount_paise: number) => ({ ...fixtureSnapshot().payments[0], id: "p-" + bill_id, bill_id, amount_paise, is_archived: false });
+  const views = dashboardViews(bills, [pay("paid-today", 50000), pay("paid-before", 50000), pay("part-today", 20000)]);
+  const ids = (list: typeof bills) => list.map(b => b.id);
+  assert.deepEqual(ids(views.completed as typeof bills), ["paid-today", "cancelled-today", "paid-before"]);
+  assert.deepEqual(ids(views.today_pending as typeof bills), ["due-today", "draft", "part-today"], "part paid is not completed");
+  assert.deepEqual(ids(views.past_pending as typeof bills), ["due-before"]);
+  assert.equal(views.today_all.length, 5, "a paid bill still counts as one of today's");
+  assert.equal(views.today_pending.length + views.past_pending.length + views.completed.length, views.all.length, "pending and completed always add up to the total");
 });
 
 test("a cancelled bill leaves the past-pending bucket even though it was never paid", () => {
