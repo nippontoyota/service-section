@@ -9,7 +9,7 @@ import type { ExtractedBill } from "@/lib/pdf/extract";
 import { importReferenceBills, isBuiltInSample } from "@/lib/import-reference-bills";
 import { DeskShell } from "./desk-shell";
 import { DeskSidebar } from "./desk-sidebar";
-import { demoSetMakesBills, hasTwoSides, isBillSide, mayMakeBills } from "@/lib/bill-side";
+import { demoSetMakesBills, hasTwoSides, isBillSide, leaderWork, mayMakeBills } from "@/lib/bill-side";
 import { Brand } from "./desk-brand";
 import { fileIdentity, selectFiles, restoreDrafts, withWorkers, type UploadFile } from "@/lib/upload-queue";
 import { PdfLinks } from "@/lib/pdf-preview";
@@ -812,7 +812,7 @@ export function ServiceDesk({ demo, ready, initial, initialError = "" }: { demo:
 
   return <div className="sd-app"><OperationDialog operation={feedback.operation} onDismiss={feedback.dismiss}/>
     <DeskSidebar><Brand/><span className="sd-eyebrow">{jobTitle(profile)} WORKSPACE</span>
-      {hasTwoSides(profile) && <div className="sd-side-switch" role="group" aria-label="Choose what you are working on">{[false, true].map(bills => <button key={String(bills)} aria-pressed={isBillSide(profile) === bills} disabled={busy || batchBusy || needsRefresh || Boolean(authTransition)} onClick={() => { if (isBillSide(profile) !== bills) void action({ action: "switch_side", bills }); }}>{bills ? "My bills" : "Manager work"}</button>)}</div>}
+      {hasTwoSides(profile) && <div className="sd-side-switch" role="group" aria-label="Choose what you are working on">{[false, true].map(bills => <button key={String(bills)} aria-pressed={isBillSide(profile) === bills} disabled={busy || batchBusy || needsRefresh || Boolean(authTransition)} onClick={() => { if (isBillSide(profile) !== bills) void action({ action: "switch_side", bills }); }}>{bills ? "My bills" : leaderWork(profile, data.staff)}</button>)}</div>}
       <nav>
       {profile.role === "accounts_head" && <><button aria-current={tab === "collections" ? "page" : undefined} onClick={() => { setTab("collections"); setQuery(""); setCustomerFilter(null); }}><Banknote size={19}/>Daily collections</button><button aria-current={tab === "unpaid_credit" ? "page" : undefined} onClick={() => { setTab("unpaid_credit"); setQuery(""); setCustomerFilter(null); }}><Users size={19}/>Unpaid credit<span>{unpaidCredit(visible).length}</span></button><button aria-current={tab === "bills" ? "page" : undefined} onClick={() => { setTab("bills"); setQuery(""); setCustomerFilter(null); }}><FileText size={19}/>All bills<span>{ownBills.length}</span></button></>}
       {profile.role !== "accounts_head" && (profile.role !== "bp_team_leader" || reviewer) && <button aria-current={tab === "overview" ? "page" : undefined} onClick={() => { setTab("overview"); setQuery(""); setCustomerFilter(null); }}><LayoutDashboard size={19}/>{reviewer ? "Approvals & follow-up" : isUploaderRole(profile.role) ? "Upload & my bills" : "Overview"}</button>}

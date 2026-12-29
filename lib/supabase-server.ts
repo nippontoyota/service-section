@@ -3,7 +3,7 @@ import { createClient } from "@supabase/supabase-js";
 import { NextResponse } from "next/server";
 import { hashSessionToken } from "./password";
 import { requireSameOrigin } from "./request-security";
-import type { Role, Staff } from "./desk";
+import { jobTitle, type Role, type Staff } from "./desk";
 export { requireSameOrigin } from "./request-security";
 
 export const sessionCookie = "billdesk_session";
@@ -56,7 +56,7 @@ export async function requireStaff(request: Request, allowPasswordChange = false
   if (data?.as_biller && !account.must_change_password) {
     const { data: side, error: sideError } = await service.from("profiles").select("*").eq("bills_for", account.id).eq("active", true).maybeSingle();
     if (sideError) throw new Error("Staff session could not be verified. Check the database migration.");
-    if (side) profile = side as Staff;
+    if (side) profile = { ...side as Staff, leader_title: jobTitle(account) };
   }
   return { user: { id: profile.id }, profile, account, service, sessionHash };
 }

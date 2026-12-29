@@ -373,7 +373,7 @@ await check_("a BP Manager who also bills has one login, and approves and cancel
   const set = (who, target, on) => db.query("select app_set_makes_bills($1,$2,$3)", [staff[who], staff[target], on]);
   const side = () => one("select * from profiles where bills_for=$1", [staff.dBpm]);
   for (const who of ["dTl", "dBpm", "dSa"]) await assert.rejects(set(who, "dBpm", true), /Super admin role required/);
-  for (const target of ["dTl", "dBptl", "dSa"]) await assert.rejects(set("admin", target, true), /active BP Manager/);
+  for (const target of ["dTl", "dSa"]) await assert.rejects(set("admin", target, true), /active BP Team Leader or BP Manager/);
   assert.equal(await side(), undefined);
   await set("admin", "dBpm", true); const made = await side(); staff.dSide = made.id;
   assert.deepEqual([made.role, made.active, made.full_name, made.branch_id, made.staff_id], ["service_advisor_bp", true, "dBpm", branch, "d_dbpm_bills"]);
@@ -405,6 +405,24 @@ await check_("a BP Manager who also bills has one login, and approves and cancel
   assert.equal((await one("select count(*)::int n from staff_sessions where staff_id=$1", [staff.dBpm])).n, 0);
   for (const who of ["anon", "authenticated"]) assert.equal((await one("select has_function_privilege($1,'app_set_makes_bills(uuid,uuid,boolean)','execute') p", [who])).p, false);
   assert.equal((await one("select count(*)::int n from profiles where makes_bills and id<>$1", [staff.dBpm])).n, 0);
+});
+await check_("a BP Team Leader who also bills cancels their own BP bills but never approves credit", async () => {
+  const branch = (await one("insert into branches(code,name) values('KKK1','KKK1') returning id")).id, hash = "scrypt$32768$8$3$" + "0".repeat(32) + "$" + "0".repeat(128);
+  for (const [key, role] of [["kBptl", "bp_team_leader"], ["kSaBp", "service_advisor_bp"], ["kCash", "cashier"]]) staff[key] = (await one("select app_staff_account($1,'create_staff',null,$6,$2,$3,$4,null,$5) id", [staff.admin, "k_" + key.toLowerCase(), key, role, branch, hash])).id;
+  const set = on => db.query("select app_set_makes_bills($1,$2,$3)", [staff.admin, staff.kBptl, on]), side = () => one("select * from profiles where bills_for=$1", [staff.kBptl]);
+  await assert.rejects(submit("kBptl")); await set(true); const made = await side(); staff.kSide = made.id;
+  assert.deepEqual([made.role, made.active, made.branch_id, made.manager], ["service_advisor_bp", true, branch, false]);
+  // Bills go to the cashier as usual; a wrong one, theirs or their advisor's, they cancel themselves.
+  const good = await submit("kSide"); await collect([good], "kCash"); assert.equal((await row(good)).status, "paid");
+  for (const who of ["kSide", "kSaBp"]) { const wrong = await submit(who); assert.equal((await seen("kBptl", wrong)).cancel_by, "bp_team_leader"); await cancel("kBptl", wrong); assert.equal((await row(wrong)).cancelled_by, staff.kBptl); }
+  await assert.rejects(cancel("kSide", await submit("kSide")), /not authorised/);
+  const b = await submit("kSide"); await credit([b]); await step("kSide", "submit_request", b); const s = await caseOf(b), form = { kind: "credit", details: s.details, entries: s.proposal };
+  for (const who of ["kBptl", "kSide"]) await assert.rejects(step(who, "approve_request", b, form), /required/);
+  assert.equal((await caseOf(b)).state, "pending");
+  // Made a BP Manager and back, it is the same billing profile; moved to another job, billing stops.
+  const role = name => db.query("select app_staff_account($1,'change_role',$2,null,null,null,$3,null,null)", [staff.admin, staff.kBptl, name]);
+  for (const [name, on] of [["bp_manager", true], ["bp_team_leader", true], ["cashier", false], ["bp_team_leader", true]]) { await role(name); const now = await side(); assert.deepEqual([now.id, now.active], [made.id, on], name); }
+  await set(false); assert.equal((await side()).active, false); await assert.rejects(snapshot("kSide"), /Active staff login/); assert.ok(await seen("kBptl", good));
 });
 await check_("card payments need a slip number, split with other methods, and never come from an insurer", async () => {
   const pay = (bill, lines, who = "cashier", payer = "customer") => db.query("select app_settle_bills($1,$2,$3)", [staff[who], randomUUID(), JSON.stringify({ action: "collect_batch", payer, details: {}, entries: lines.map(([method, amountPaise, transactionId = null]) => ({ billId: bill.id, amountPaise, method, transactionId })) })]);

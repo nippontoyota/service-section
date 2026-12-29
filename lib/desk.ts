@@ -2,7 +2,7 @@ export type Role = "cashier" | "service_advisor" | "super_admin" | "security" | 
 export type Branch = { id: string; code: string; name: string };
 // Every Team Leader approves by default -- can_approve only turns false for a branch that
 // deliberately runs multiple Team Leaders with just one of them holding approval power.
-export type Staff = { id: string; staff_id: string; full_name: string; role: Role; active: boolean; must_change_password: boolean; branch_id: string | null; can_approve?: boolean; can_cancel_accessories?: boolean; can_cancel_counter_sale?: boolean; manager?: boolean; makes_bills?: boolean; bills_for?: string | null };
+export type Staff = { id: string; staff_id: string; full_name: string; role: Role; active: boolean; must_change_password: boolean; branch_id: string | null; can_approve?: boolean; can_cancel_accessories?: boolean; can_cancel_counter_sale?: boolean; manager?: boolean; makes_bills?: boolean; bills_for?: string | null; leader_title?: string };
 // A Service Manager is a Team Leader account with manager set, and a BP Manager is a BP Team
 // Leader account with it set. A BP Team Leader without it never approves.
 export const canApprove = (staff: Staff) => staff.role === "bp_team_leader" ? staff.manager === true : staff.can_approve !== false;
