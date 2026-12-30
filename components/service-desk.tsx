@@ -2,7 +2,7 @@
 
 import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import Image from "next/image";
-import { ArrowUpRight, Banknote, Check, ChevronRight, Eye, EyeOff, FileText, LayoutDashboard, LogOut, Search, ShieldCheck, Trash2, Upload, Users, X } from "lucide-react";
+import { ArrowUpRight, Banknote, ChevronRight, Eye, EyeOff, FileText, LayoutDashboard, LogOut, Search, ShieldCheck, Trash2, Upload, Users, X } from "lucide-react";
 import { accountType, accountTypeLabels, balance, canApprove, cashierDailyReport, compareCashierTokens, paymentReferenceLabel, billAmount, billType, isCancelled, isSupportingNote, isUploaderRole, customerKey, groupCustomers, isPaid, indiaDate, jobTitle, money, report, reviewsRequests, submissionProblem, teamLeaderBranchBills, tokenNumber, type DeskBill, type Metric, type Snapshot, type Staff } from "@/lib/desk";
 import { DEMO_KEY, demoAccounts, demoAction, demoDeleteStaff, demoPdf, freshDemo, upgradeDemo } from "@/lib/desk-demo";
 import type { ExtractedBill } from "@/lib/pdf/extract";
@@ -17,7 +17,7 @@ import { customerPhone } from "@/lib/whatsapp";
 import { readApiResponse } from "@/lib/api-response";
 import { OperationDialog, OperationStatus, useOperation } from "./operation-feedback";
 import { boundedRequest, requestJson, RequestTimeoutError, type OperationFile } from "@/lib/operation";
-import { cashierRows, demoSettlement, normalizeSettlementRequest, receivableGroups, releaseCleared, settlementStatus, submittedDay, sameVehicleBills, payerBalance } from "@/lib/settlement";
+import { cashierRows, demoSettlement, normalizeSettlementRequest, receivableGroups, releaseCleared, submittedDay, sameVehicleBills, payerBalance } from "@/lib/settlement";
 import { ApprovalPanel, PaymentRoutePicker, TeamLeaderWorkspace } from "./approval-panel";
 import { approvalActions, demoApproval, normalizeApprovalRequest, validateApproval, cashierAccessible } from "@/lib/approval";
 import { SettlementPanel } from "./settlement-panel";
@@ -25,11 +25,14 @@ import { AllBills, DailyCollections, longDate, UnpaidCredit } from "./accounts-p
 import { AccountsBill } from "./accounts-bill";
 import { unpaidCredit } from "@/lib/accounts";
 import { billGroupDepartments, demoDeclareBillGroups, demoReleaseBillGroup, isBillGroupWaiting, validateDeclaration, type BillGroupDeclaration } from "@/lib/bill-group";
-import { cancelOwner, cancelsDepartment, demoCancelBill, demoKeepBill, demoReplaceBills, demoSetCanceller, pdfAlreadySubmitted, replacedBy, validateReplacement, type ReplacementChoice } from "@/lib/cancellation";
+import { cancelOwner, cancelsDepartment, demoCancelBill, demoKeepBill, demoReplaceBills, demoSetCanceller, pdfAlreadySubmitted, validateReplacement, type ReplacementChoice } from "@/lib/cancellation";
 import { CancelBillButton, CancellationRequests, ReplacementNotice, ReplacementQuestion } from "./cancellation";
 import { NotificationMenuButton, NotificationPanel, usePhoneNotifications } from "./phone-notifications";
 import { disablePhone } from "@/lib/phone-notifications";
 import { allBillsViewLabels, billSectionLabels, dashboardViews, sectionBills, type AllBillsView, type BillSection } from "@/lib/bill-sections";
+import { accountsStateIn, billStateIn, BillTimeline, dateTime, DeskDialog, settlementAudit, statusClass } from "./desk-parts";
+import { HeadOffice } from "./head-office";
+import { isHeadOffice } from "@/lib/head-office";
 import "./service-desk.css";
 
 const labels = { cashier: "Cashier", service_advisor: "Service advisor", super_admin: "Super admin", security: "Security", team_leader: "Team Leader", accessories: "Accessories", counter_sale: "Counter sale", accounts_head: "Accounts head", service_advisor_bp: "Service advisor BP", bp_team_leader: "BP Team Leader" };
@@ -38,19 +41,8 @@ const homeTab = (staff: Staff | null | undefined, demo: boolean) => staff && (st
 const noSubscription = () => () => {};
 const metricNames = { paid: "Total paid bills", unpaid: "Total unpaid bills", pending: "Awaiting approval" };
 const billSections: BillSection[] = ["today", "pastPending", "pastCompleted"];
-const dateTime = (date: string) => new Date(date).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" });
 const empty: Snapshot = { bills: [], payments: [], staff: [], audit: [], as_of: "" };
 type ActionBody = { action: string; target?: string; reason?: string; [key: string]: unknown };
-
-function settlementAudit(detail: Record<string, unknown>) {
-  const request = detail.request as { kind?: string; details?: { approvedBy?: string; insurer?: string } } | undefined;
-  const arrangement = detail.arrangement as { kind?: string; details?: { approvedBy?: string; insurer?: string } } | undefined;
-  const record = arrangement || request;
-  if (record?.kind === "credit") return "Outside approval: " + (record.details?.approvedBy || "—");
-  if (record?.kind === "insurance") return "Insurer: " + (record.details?.insurer || "—");
-  const changes = detail.changes as { remarks?: string; followup1?: string; followup2?: string } | undefined;
-  return changes ? [changes.remarks, changes.followup1, changes.followup2].filter(Boolean).join(" · ") : "";
-}
 
 function WhatsAppIcon() {
   return <svg className="sd-whatsapp-icon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
@@ -770,6 +762,7 @@ export function ServiceDesk({ demo, ready, initial, initialError = "", openBill 
   if (profile.must_change_password) return <div className="sd-loading"><OperationDialog operation={feedback.operation} onDismiss={feedback.dismiss}/><div className="sd-password"><OperationStatus operation={feedback.operation}/><Brand/><h1>Set your own password.</h1><p>Your temporary password must be changed before you can access bills.</p><form method="post" onSubmit={e => { e.preventDefault(); void action({ action: "password", password: new FormData(e.currentTarget).get("password") }); }}><label>New password<input disabled={busy} name="password" type="password" minLength={12} maxLength={128} required autoComplete="new-password"/></label><button className="sd-primary" disabled={busy}>Save password</button></form><p role="status">{notice}</p>{refreshError && <p role="alert">{refreshError}</p>}{(needsRefresh || refreshError) && <button onClick={() => void perform(refreshStatus)}>Refresh status</button>}<button className="sd-plain" disabled={busy || Boolean(authTransition)} onClick={() => void logout()}>Sign out</button></div></div>;
 
   if (profile.role === "security") return <DeskShell><OperationDialog operation={feedback.operation} onDismiss={feedback.dismiss}/>{demo ? <><p>Gate-pass verification requires a connected staff account.</p><button onClick={() => void logout()}>Sign out</button></> : <a href="/security">Open security workspace</a>}</DeskShell>;
+  if (!demo && isHeadOffice(profile)) return <HeadOffice profile={profile} signingOut={Boolean(authTransition)} notice={notice} onExpired={refresh} onSignOut={() => void logout()} feedback={<><OperationDialog operation={feedback.operation} onDismiss={feedback.dismiss}/><OperationStatus operation={feedback.operation}/></>}/>;
   // Everyone with the approvals page: Team Leaders, Service Managers and BP Managers.
   const reviewer = reviewsRequests(profile);
   const visible: Snapshot = demo && profile.role === "bp_team_leader"
@@ -801,8 +794,8 @@ export function ServiceDesk({ demo, ready, initial, initialError = "", openBill 
   const draftProblem = selected && isUploaderRole(profile.role) && selected.uploaded_by === profile.id && !selected.uploads?.confirmed_at ? submissionProblem(selected) : null;
   const compactBill = (reviewer && Boolean(selected?.settlement)) || compactCashier;
   const person = (id: string | null) => data.staff.find(p => p.id === id)?.full_name ?? (id ? "Staff member" : "Deleted staff account");
-  const billState = (b: DeskBill) => !b.uploads?.confirmed_at ? "Draft" : isCancelled(b) ? "Cancelled" : replacedBy(b, data.bills) ? "Cancellation requested" : isBillGroupWaiting(b) ? "Waiting on other bills" : settlementStatus(b, data.payments);
-  const accountsState = (b: DeskBill) => { const label = billState(b), className = isCancelled(b) ? "is-cancelled" : statusClass(b, label); return { label: label === "In progress" ? "Waiting for payment" : label, className }; };
+  const billState = (b: DeskBill) => billStateIn(b, data);
+  const accountsState = (b: DeskBill) => accountsStateIn(b, data);
   // The insurer pays the office bank account directly, so the accounts head -- not the
   // cashier -- reconciles and records it; this lists exactly the insurance bills still
   // waiting on that insurer share, regardless of whether the customer's share is settled.
@@ -817,7 +810,7 @@ export function ServiceDesk({ demo, ready, initial, initialError = "", openBill 
   const sections = useSections ? sectionBills(rows, data.payments) : null;
   const tlViews = showsAllBillsDashboard ? dashboardViews(rows, data.payments) : null;
   const selectedGroup = selected ? groupCustomers(visible.bills).find(g => g.id === (selected.customer_id || customerKey(selected))) : undefined;
-  const timeline = selected ? <>{data.audit.filter(a => a.bill_id === selected.id).map(a => <div className="sd-audit-row" key={a.id}><Check size={16}/><div><strong>{a.action.replaceAll("_"," ")} · {person(a.actor_id)}</strong><small>{dateTime(a.created_at)}{a.detail.reason ? " · " + String(a.detail.reason) : ""}{settlementAudit(a.detail) ? " · " + settlementAudit(a.detail) : ""}</small></div></div>)}</> : null;
+  const timeline = selected ? <BillTimeline bill={selected} snapshot={data} person={person}/> : null;
   const renderCustomerGroup = (group: ReturnType<typeof groupCustomers>[number]) => <Fragment key={group.id}><tr className="sd-customer-group"><td colSpan={7}><button onClick={() => setCustomerFilter(group.id)}><Users size={16}/><strong>{group.name}</strong><span>{group.reference ? "Customer ID " + group.reference : "Matched by name + vehicle, or kept separate"}</span><b>{group.bills.length} bill{group.bills.length === 1 ? "" : "s"} · {group.bills.some(b => b.amount_paise !== null) ? money(group.total) : "No amount stated"}{group.missingAmounts > 0 ? " + unread totals" : ""}</b></button></td></tr>{group.bills.map(b => <BillRow key={b.id} bill={b} state={billState(b)} outstanding={isCancelled(b) ? null : balance(b, data.payments)} uploader={person(b.uploaded_by)} onSelect={selectBill}/>)}</Fragment>;
 
   // One bill is a plain row; two or more are one customer's unpaid credit under a shared heading.
@@ -1023,14 +1016,6 @@ export function ServiceDesk({ demo, ready, initial, initialError = "", openBill 
   </div>;
 }
 
-function DeskDialog({ title, label, closeLabel, onClose, children, footer, upload = false }: { title: string; label: string; closeLabel: string; onClose: () => void; children: React.ReactNode; footer?: React.ReactNode; upload?: boolean }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => { const dialog = ref.current; const previous = document.activeElement as HTMLElement | null; dialog?.showModal(); return () => { dialog?.close(); if (previous?.isConnected) previous.focus(); }; }, []);
-  return <dialog ref={ref} className={"sd-dialog" + (upload ? " sd-upload-dialog" : "")} aria-label={label} onCancel={event => { event.preventDefault(); onClose(); }}>
-    <header className="sd-dialog-header"><h2>{title}</h2><button autoFocus className="sd-dialog-close" aria-label={closeLabel} onClick={onClose}><X size={20}/></button></header>
-    <div className="sd-dialog-body">{children}</div>{footer}
-  </dialog>;
-}
 function BillDialog({ bill, onClose, children }: { bill: DeskBill; onClose: () => void; children: React.ReactNode }) {
   return <DeskDialog title={bill.invoice_reference || "Bill details"} label={"Bill " + (bill.invoice_reference ?? "")} closeLabel="Close bill details" onClose={onClose}>{children}</DeskDialog>;
 }
@@ -1052,7 +1037,6 @@ function BillGroupDeclare({ value, disabled, onChange }: { value: BillGroupDecla
     </>}
   </fieldset>;
 }
-const statusClass = (b: DeskBill, state: string) => isSupportingNote(b) ? "is-note" : isBillGroupWaiting(b) ? "is-waiting" : state === "Paid in full" ? "is-paid" : b.settlement?.kind === "credit" ? "is-credit" : b.settlement?.kind === "insurance" ? "is-insurance" : "";
 function BillRow({ bill: b, state, outstanding, uploader, grouped, onSelect }: { bill: DeskBill; state: string; outstanding?: number | null; uploader: string; grouped?: boolean; onSelect: (id: string) => void }) {
   return <tr key={b.id} className={grouped ? "sd-grouped-bill" : undefined}><td><button className="sd-invoice" onClick={() => { onSelect(b.id); }}>{b.invoice_reference || "Needs readable invoice"}</button><small>{b.customer_name || "Billed party not read"}</small><small className="sd-bill-type">{billType(b)}</small><small>{b.uploads?.original_filename}</small></td><td><strong>{b.token_number || "—"}</strong></td><td>{b.vehicle_no_display || "Not read"}<small>{b.reference_file ? "Local PDF import" : uploader}</small></td><td>{b.invoice_date || "Not read"}<small>Submitted {submittedDay(b) || "—"}</small></td><td className="sd-money">{billAmount(b)}{outstanding !== null && outstanding !== undefined && outstanding > 0 && <small>{money(outstanding)} outstanding</small>}</td><td><span className={"sd-status " + statusClass(b, state)}>{state}</span></td><td><button aria-label="Open invoice" onClick={() => { onSelect(b.id); }}><ChevronRight size={16}/></button></td></tr>;
 }

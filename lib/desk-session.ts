@@ -1,9 +1,11 @@
 import { requireStaff } from "./supabase-server";
 import { isUploaderRole, type Snapshot } from "./desk";
+import { isHeadOffice } from "./head-office";
 
 export async function loadDesk(request: Request) {
   const { profile, service } = await requireStaff(request, true);
-  if (profile.role === "security" || profile.must_change_password) return { profile };
+  // Head office asks for its pages one at a time through /api/head-office: every branch at once is too much to send.
+  if (profile.role === "security" || profile.must_change_password || isHeadOffice(profile)) return { profile };
   const { data, error } = await service.rpc("app_desk_snapshot", { staff: profile.id });
   if (error) throw new Error("Could not refresh workspace. Please retry.");
   const snapshot = data as Snapshot;

@@ -518,4 +518,59 @@ await check_("a branch with no Team Leader: the chosen counter sale person and t
   await set("admin", "eCs2", true); await db.query("select app_staff_account($1,'change_role',$2,role_name=>'service_advisor_bp',branch_id=>null)", [staff.admin, staff.eCs2]); assert.equal(await has("eCs2"), false, "goes with the role");
   for (const role of ["anon", "authenticated"]) assert.equal((await one("select has_function_privilege($1,'app_set_counter_sale_canceller(uuid,uuid,boolean)','execute') p", [role])).p, false);
 });
+await check_("head office sees every branch, matches each branch's own figures, finds missing numbers and changes nothing", async () => {
+  await person("head", "accounts_head", null);
+  const branch = async code => (branches[code] = (await one("insert into branches(code,name) values($1,$1) returning id", [code])).id);
+  await branch("HQA1"); await branch("HQB1"); await branch("HQC1");
+  for (const [key, role, at] of [["hSa", "service_advisor", "HQA1"], ["hCash", "cashier", "HQA1"], ["hAcc", "accounts_head", "HQA1"], ["hTl", "team_leader", "HQA1"], ["hSaB", "service_advisor", "HQB1"], ["hCashB", "cashier", "HQB1"]]) await person(key, role, at);
+  const call = async (fn, args, types) => (await one(`select ${fn}(${args.map((_, i) => "$" + (i + 1) + "::" + types[i]).join(",")}) r`, args.map(a => a && typeof a === "object" ? JSON.stringify(a) : a))).r;
+  const today = (await one("select (now() at time zone 'Asia/Kolkata')::date::text d")).d;
+  const overview = async (from = today, to = today, who = "head") => Object.fromEntries((await call("app_head_overview", [staff[who], from, to], ["uuid", "date", "date"])).branches.map(b => [b.code, b]));
+  const invoices = (filter = {}, after = null, size = 50, who = "head") => call("app_head_invoices", [staff[who], filter, after, size], ["uuid", "jsonb", "jsonb", "int"]);
+  const missing = (at = null, since = null) => call("app_head_missing", [staff.head, at, since], ["uuid", "uuid", "date"]);
+  const payments = (filter = {}, after = null, size = 50) => call("app_head_payments", [staff.head, filter, after, size], ["uuid", "jsonb", "jsonb", "int"]);
+
+  const paid = await submit("hSa", { reference: "TXH26-00100", amount: 100000 }), owed = await submit("hSa", { reference: "TXH26-00103", amount: 250000, vehicle: "KL 09 XY 7777" });
+  await collect([paid], "hCash"); const other = await submit("hSaB", { reference: "TXJ26-00500", amount: 70050 }); await collect([other], "hCashB");
+  const gone = await submit("hSa", { reference: "TXH26-00104", amount: 999900 }); await cancel("hTl", gone);
+  const onCredit = await draft("hSa", { reference: "TXH26-00105", amount: 300000 }); await credit([onCredit]); await confirm(onCredit);
+  const waiting = (await overview()).HQA1; assert.equal(waiting.approval, 300000); assert.equal(waiting.credit, 0);
+  await step("hTl", "approve_request", onCredit, { kind: "credit", details: { ...details, responsibleStaffId: staff.hSa }, entries: [{ billId: onCredit.id, creditPaise: 300000 }] });
+  const all = await overview(), a = all.HQA1;
+  assert.deepEqual([a.bills, a.billed, a.received, a.unpaid, a.unpaid_bills, a.credit, a.credit_bills, a.approval, a.customers, a.payments, a.staff], [4, 650000, 100000, 250000, 1, 300000, 1, 0, 100000, 1, 4]);
+  assert.deepEqual([all.HQB1.customers, all.HQB1.unpaid, all.HQC1.bills, all.HQC1.staff, all.HQC1.last_at], [70050, 0, 0, 0, null], "a branch that has not started is still listed");
+  assert.equal(Object.keys(all).length, (await one("select count(*)::int n from branches")).n, "every branch is listed");
+  assert.equal((await overview("2020-01-01", "2020-01-02")).HQA1.customers, 0, "collections follow the chosen days"); assert.equal((await overview("2020-01-01", "2020-01-02")).HQA1.unpaid, 250000, "what is owed does not");
+
+  // Every submitted bill, from every test branch, once each, however small the pages.
+  const everything = (await db.query("select b.id from bills b join uploads u on u.id=b.upload_id where u.confirmed_at is not null")).rows.map(r => r.id).sort(), found = [];
+  for (let after = null; ;) { const { rows } = await invoices({}, after, 7); found.push(...rows.map(r => r.id)); if (rows.length < 7) break; after = rows.at(-1); }
+  assert.deepEqual([...found].sort(), everything); const hidden = await draft("hSa", { reference: "TXH26-00102" }); assert.equal((await invoices({ query: "TXH26-00102" })).rows.length, 0, "drafts are not listed");
+  const own = await invoices({ branch: branches.HQA1 }); assert.deepEqual(own.rows.map(r => r.status), ["credit", "cancelled", "unpaid", "paid"]); assert.equal(own.counts.credit.owed, 300000); assert.equal(own.counts.cancelled.owed, 0);
+  const only = await invoices({ branch: branches.HQA1, status: "unpaid" }); assert.deepEqual(only.rows.map(r => r.invoice), ["TXH26-00103"]); assert.equal(only.counts.paid.bills, 1, "counts still cover the other statuses");
+  for (const query of ["txh26-00103", "TXH2600103", "kl09xy7777", "KL 09 XY"]) assert.deepEqual((await invoices({ query })).rows.map(r => r.id), [owed.id], query);
+  assert.equal((await invoices({ query: "%" })).rows.length, 0, "a search is plain text"); assert.equal((await invoices({ from: "2020-01-01", to: "2020-01-02" })).rows.length, 0);
+
+  // 101 and 102 were never submitted; 102 is in a draft. 104 was cancelled, so it is not missing.
+  const gaps = await missing(branches.HQA1); assert.deepEqual(gaps.rows.map(r => [r.invoice, r.draft_by]), [["TXH26-00102", "hSa"], ["TXH26-00101", null]]); assert.equal(gaps.total, 2);
+  assert.deepEqual([gaps.rows[0].after, gaps.rows[0].before, gaps.groups[0].missing], ["TXH26-00100", "TXH26-00103", 2]); assert.equal((await missing(branches.HQB1)).total, 0);
+  await confirm(hidden); assert.deepEqual((await missing(branches.HQA1)).rows.map(r => r.invoice), ["TXH26-00101"], "submitting it closes the gap");
+  await submit("hSa", { reference: "TXH26-09000" }); assert.equal((await missing(branches.HQA1)).total, 1, "a jump to a far-off number is not thousands of missing bills");
+  assert.equal((await missing(branches.HQA1, "2099-01-01")).total, 0);
+
+  const received = await payments({ branch: branches.HQA1 }); assert.deepEqual(received.methods, { Cash: { payments: 1, amount: 100000 } }); assert.equal(received.rows[0].bill_id, paid.id);
+  assert.deepEqual((await payments({ query: "700.50" })).rows.map(r => r.bill_id), [other.id]); assert.deepEqual((await payments({ query: "TXJ26", method: "Cash" })).rows.map(r => r.bill_id), [other.id]); assert.equal((await payments({ query: "TXJ26", method: "GPay" })).rows.length, 0);
+
+  const lent = await call("app_head_credit", [staff.head], ["uuid"]); assert.ok(lent.bills.some(b => b.id === onCredit.id && b.settlement.details.employeeId === "159")); assert.ok(lent.bills.every(b => b.settlement.kind === "credit")); assert.deepEqual(lent.audit, []);
+  const opened = await call("app_head_bill", [staff.head, paid.id], ["uuid", "uuid"]); assert.deepEqual(opened.bills.map(b => b.id), [paid.id]); assert.equal(opened.payments.length, 1); assert.ok(opened.audit.length); assert.ok(opened.staff.some(p => p.id === staff.hCash));
+  await assert.rejects(call("app_head_bill", [staff.head, (await draft("hSa")).id], ["uuid", "uuid"]), /Bill not found/);
+  assert.deepEqual((await call("app_head_people", [staff.head, branches.HQA1], ["uuid", "uuid"])).map(p => [p.name, p.bills]).sort(), [["hAcc", 0], ["hCash", 0], ["hSa", 6], ["hTl", 0]]);
+
+  // Only head office gets in, and it cannot record money. A branch's own accounts head is unaffected.
+  for (const who of ["hAcc", "hCash", "hTl", "hSa", "admin", "guard"]) for (const [fn, args, types] of [["app_head_overview", [today, today], ["date", "date"]], ["app_head_invoices", [{}], ["jsonb"]], ["app_head_missing", [], []], ["app_head_payments", [{}], ["jsonb"]], ["app_head_credit", [], []], ["app_head_bill", [paid.id], ["uuid"]], ["app_head_people", [branches.HQA1], ["uuid"]]])
+    await assert.rejects(call(fn, [staff[who], ...args], ["uuid", ...types]), /Head office access required/, who + " " + fn);
+  for (const payer of ["customer", "insurer"]) await assert.rejects(collect([owed], "head", payer), /can view but not change/);
+  await assert.rejects(cancel("head", owed), /not authorised/); await db.query("update profiles set active=false where id=$1", [staff.head]); await assert.rejects(overview(), /Active staff login/);
+  for (const role of ["anon", "authenticated"]) { assert.equal((await one("select bool_or(has_function_privilege($1,oid,'execute')) p from pg_proc where proname like 'app_head_%' or proname in ('head_missing','head_snapshot','head_office_check')", [role])).p, false); assert.equal((await one("select has_table_privilege($1,'head_bills','select') p", [role])).p, false); }
+});
 console.log(passed + " passed" + (process.exitCode ? ", with failures" : "")); process.exit();

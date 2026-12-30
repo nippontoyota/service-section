@@ -10,14 +10,14 @@ import { CreditPeople } from "./approval-panel";
 
 type PageProps = { snapshot: Snapshot; actor: Staff; onSelect: (id: string) => void };
 const viewNames: Record<string, string> = { customer: "Collected from customers", insurer: "Received from insurers" };
-const time = (at: string) => new Date(at).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit" });
+export const time = (at: string) => new Date(at).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit" });
 export const longDate = (day: string) => new Date(day + "T00:00:00Z").toLocaleDateString("en-IN", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short", year: "numeric" });
 const shiftDay = (day: string, by: number) => new Date(Date.parse(day) + by * 86400000).toISOString().slice(0, 10);
 export const typedMethod = (method: string) => method.replace(/^Other:\s*/i, "");
-const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
+export const plural = (count: number, word: string) => `${count.toLocaleString("en-IN")} ${word}${count === 1 ? "" : "s"}`;
 const branchCode = (snapshot: Snapshot, actor: Staff) => snapshot.branches?.find(b => b.id === actor.branch_id)?.code ?? "";
 
-function download(fileName: string, sheet: Sheet) {
+export function download(fileName: string, sheet: Sheet) {
   const url = URL.createObjectURL(new Blob([spreadsheet(sheet)], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
   const link = document.createElement("a");
   link.href = url; link.download = fileName.replace(/[\\/:*?"<>|]/g, " ").replace(/\s+/g, " ").trim() + ".xlsx";
@@ -103,18 +103,20 @@ export function UnpaidCredit({ snapshot, actor, onSelect }: PageProps) {
   const responsible = (b: typeof all[number]["bill"]) => { const d = b.settlement!.details; return responsibleId(b) ? { name: d.employeeName || "Name not recorded", id: d.employeeId! } : null; };
   const advisor = (b: typeof all[number]["bill"]) => b.settlement!.details.responsibleStaff || b.settlement!.advisor_name || snapshot.staff.find(p => p.id === b.uploaded_by)?.full_name || "";
   const since = (days: number) => days ? plural(days, "day") : "Today";
+  // Head office sees every branch at once, so each bill says which one it is from.
+  const branchOf = (b: typeof all[number]["bill"]) => actor.branch_id ? null : snapshot.branches?.find(x => x.id === snapshot.staff.find(p => p.id === b.uploaded_by)?.branch_id)?.name ?? "Branch not known";
   const save = () => download(`Unpaid credit ${branchCode(snapshot, actor)} ${indiaDate()} ${chosen ? chosen.name : ""}`, {
     name: "Unpaid credit " + indiaDate(),
-    columns: [["Days unpaid", 13], ["Approved on", 13], ["Due date", 13], ["Invoice", 18], ["Customer", 30], ["Vehicle", 16], ["Responsible employee", 28], ["Employee ID", 13], ["Advisor", 24], ["Bill amount (Rs)", 17], ["Received (Rs)", 15], ["Still owed (Rs)", 16]].map(([title, width]) => ({ title: String(title), width: Number(width) })),
-    rows: rows.map(r => { const b = r.bill, s = b.settlement!, who = responsible(b); return [{ number: r.days }, { date: indiaDate(s.approved_at || s.created_at) }, r.dueDate ? { date: r.dueDate } : null, b.invoice_reference, b.customer_name, b.vehicle_no_display, who?.name ?? "Not recorded", who?.id ?? null, advisor(b), { paise: b.amount_paise ?? 0 }, { paise: (b.amount_paise ?? 0) - r.left }, { paise: r.left }]; }),
-    total: ["Total", null, null, null, null, null, null, null, null, { paise: rows.reduce((sum, r) => sum + (r.bill.amount_paise ?? 0), 0) }, { paise: rows.reduce((sum, r) => sum + (r.bill.amount_paise ?? 0) - r.left, 0) }, { paise: left(rows) }],
+    columns: [["Days unpaid", 13], ["Approved on", 13], ["Due date", 13], ["Invoice", 18], ["Customer", 30], ["Vehicle", 16], ["Responsible employee", 28], ["Employee ID", 13], ["Advisor", 24], ...(actor.branch_id ? [] : [["Branch", 20]]), ["Bill amount (Rs)", 17], ["Received (Rs)", 15], ["Still owed (Rs)", 16]].map(([title, width]) => ({ title: String(title), width: Number(width) })),
+    rows: rows.map(r => { const b = r.bill, s = b.settlement!, who = responsible(b); return [{ number: r.days }, { date: indiaDate(s.approved_at || s.created_at) }, r.dueDate ? { date: r.dueDate } : null, b.invoice_reference, b.customer_name, b.vehicle_no_display, who?.name ?? "Not recorded", who?.id ?? null, advisor(b), ...(actor.branch_id ? [] : [branchOf(b)]), { paise: b.amount_paise ?? 0 }, { paise: (b.amount_paise ?? 0) - r.left }, { paise: r.left }]; }),
+    total: ["Total", null, null, null, null, null, null, null, null, ...(actor.branch_id ? [] : [null]), { paise: rows.reduce((sum, r) => sum + (r.bill.amount_paise ?? 0), 0) }, { paise: rows.reduce((sum, r) => sum + (r.bill.amount_paise ?? 0) - r.left, 0) }, { paise: left(rows) }],
   });
   return <section className="sd-accounts" aria-label="Unpaid credit">
     <div className="sd-metrics sd-money-tiles sd-credit-tiles"><div className="sd-metric"><span>Credit still owed</span><strong>{money(left(all))}</strong><small>Approved credit only</small></div><div className="sd-metric"><span>Unpaid bills</span><strong>{all.length}</strong><small>{all.length ? "Longest unpaid: " + since(all[0].days).toLowerCase() : "Nothing outstanding"}</small></div></div>
     {people.length > 0 && <CreditPeople people={people} chosen={chosen} note="Choose a person to see their bills." onChoose={setPerson}/>}
     <section className="sd-panel sd-ledger"><div className="sd-section-heading"><div><span className="sd-eyebrow">Longest unpaid first</span><h2>{chosen ? chosen.name : "All unpaid credit"}</h2></div><div className="sd-actions"><button className="sd-secondary" disabled={!rows.length} onClick={save}><Download size={16}/>Download Excel</button></div></div>
       {rows.length > 0 ? <table className="sd-money-table"><thead><tr><th>Bill</th><th>Responsible for the money</th><th>Unpaid since approval</th><th>Still owed</th></tr></thead><tbody>{rows.map(({ bill: b, left: owed, days, dueDate, overdue }) => { const who = responsible(b); return <tr key={b.id}>
-        <td><button className="sd-invoice" onClick={() => onSelect(b.id)}>{b.invoice_reference || "Open bill"}</button><small>{[b.customer_name, b.vehicle_no_display].filter(Boolean).join(" · ")}</small></td>
+        <td><button className="sd-invoice" onClick={() => onSelect(b.id)}>{b.invoice_reference || "Open bill"}</button><small>{[b.customer_name, b.vehicle_no_display].filter(Boolean).join(" · ")}</small>{!actor.branch_id && <small className="sd-branch-name">{branchOf(b)}</small>}</td>
         <td>{who ? <>{who.name}<small>ID {who.id}</small></> : <span className="sd-muted">No employee ID recorded</span>}<small>Advisor: {advisor(b) || "not recorded"}</small></td>
         <td><strong>{since(days)}</strong><small>Due {dueDate || "not set"}{overdue && <span className="sd-overdue">Overdue</span>}</small></td>
         <td className="sd-money">{money(owed)}{owed !== b.amount_paise && <small>of {money(b.amount_paise)}</small>}</td>

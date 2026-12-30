@@ -1,6 +1,7 @@
 import { requireStaff, AuthenticationError } from '@/lib/supabase-server';
 import { customerPdf } from '@/lib/pdf/customer-copy';
 import type { DeskBill } from '@/lib/desk';
+import { isHeadOffice } from '@/lib/head-office';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 const headers = { 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' };
@@ -8,7 +9,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
  try {
   const { id } = await context.params;
   const { service, profile } = await requireStaff(request);
-  const { data: snapshot, error } = await service.rpc('app_desk_snapshot', { staff: profile.id });
+  const { data: snapshot, error } = await (isHeadOffice(profile) ? service.rpc('app_head_bill', { staff: profile.id, target: id }) : service.rpc('app_desk_snapshot', { staff: profile.id }));
   const bill: DeskBill | undefined = snapshot?.bills?.find((b: DeskBill) => b.id === id);
   if (error || !bill) return new Response('Bill not accessible', { status: 403, headers });
   const { data: upload } = await service.from('uploads').select('storage_path').eq('id', bill.upload_id).single();
