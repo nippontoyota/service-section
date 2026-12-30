@@ -558,6 +558,12 @@ await check_("head office sees every branch, matches each branch's own figures, 
   await submit("hSa", { reference: "TXH26-09000" }); assert.equal((await missing(branches.HQA1)).total, 1, "a jump to a far-off number is not thousands of missing bills");
   assert.equal((await missing(branches.HQA1, "2099-01-01")).total, 0);
 
+  // Two branches numbering from one series both answer for its gaps; one stray bill does not count as sharing.
+  assert.deepEqual(gaps.rows[0].branch_ids, [branches.HQA1]);
+  await submit("hSaB", { reference: "TXH26-00107" }); assert.deepEqual((await missing(branches.HQA1)).rows.map(r => [r.invoice, r.branch_ids.length]), [["TXH26-00106", 1], ["TXH26-00101", 1]]);
+  await submit("hSaB", { reference: "TXH26-00108" }); for (const at of ["HQA1", "HQB1"]) { const both = await missing(branches[at]); assert.equal(both.total, 2, at); assert.deepEqual(both.rows[0].branch_ids, [branches.HQA1, branches.HQB1], "the busier one first"); assert.equal(both.groups.length, 1); }
+  const shared = await overview(); assert.deepEqual([shared.HQA1.missing, shared.HQB1.missing, shared.HQC1.missing], [(await missing(branches.HQA1, today)).total, (await missing(branches.HQB1, today)).total, 0]);
+
   const received = await payments({ branch: branches.HQA1 }); assert.deepEqual(received.methods, { Cash: { payments: 1, amount: 100000 } }); assert.equal(received.rows[0].bill_id, paid.id);
   assert.deepEqual((await payments({ query: "700.50" })).rows.map(r => r.bill_id), [other.id]); assert.deepEqual((await payments({ query: "TXJ26", method: "Cash" })).rows.map(r => r.bill_id), [other.id]); assert.equal((await payments({ query: "TXJ26", method: "GPay" })).rows.length, 0);
 

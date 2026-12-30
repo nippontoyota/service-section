@@ -14,8 +14,9 @@ export type HeadBranch = { id: string; code: string; name: string; staff: number
 export type Overview = { as_of: string; branches: HeadBranch[] };
 export type HeadInvoice = { id: string; branch_id: string; invoice: string | null; customer: string; vehicle: string; token: string | null; advisor: string; invoice_date: string | null; at: string; day: string; amount: number | null; received: number; owed: number; status: InvoiceStatus; type: string | null };
 export type InvoicePage = { counts: Partial<Record<InvoiceStatus, { bills: number; billed: number; owed: number }>>; rows: HeadInvoice[] };
-export type MissingInvoice = { branch_id: string; series: string; type: string | null; invoice: string; from: string; to: string; after: string; before: string; draft_by: string | null };
-export type MissingPage = { total: number; groups: { branch_id: string; series: string; type: string | null; missing: number }[]; rows: MissingInvoice[] };
+// More than one branch when they number their invoices from the same series.
+export type MissingInvoice = { branch_ids: string[]; series: string; type: string | null; invoice: string; from: string; to: string; after: string; before: string; draft_by: string | null };
+export type MissingPage = { total: number; groups: { branch_ids: string[]; series: string; type: string | null; missing: number }[]; rows: MissingInvoice[] };
 export type HeadPayment = { id: string; bill_id: string; branch_id: string; invoice: string | null; customer: string; vehicle: string; amount: number; method: string; typed: string; reference: string | null; at: string; recorded_by: string | null; reversal: boolean };
 export type PaymentPage = { methods: Record<string, { payments: number; amount: number }>; rows: HeadPayment[] };
 export type HeadPerson = { id: string; name: string; role: Role; manager: boolean; bills: number; last_at: string | null };
@@ -46,7 +47,7 @@ export const collectedShare = (b: Pick<HeadBranch, "billed" | "received">) => b.
 export function addUp(branches: HeadBranch[]) {
   const sum = (pick: (b: HeadBranch) => number) => branches.reduce((total, b) => total + pick(b), 0);
   return { customers: sum(b => b.customers), insurers: sum(b => b.insurers), payments: sum(b => b.payments), unpaid: sum(b => b.unpaid), unpaidBills: sum(b => b.unpaid_bills), unpaidOld: sum(b => b.unpaid_old),
-    credit: sum(b => b.credit), creditBills: sum(b => b.credit_bills), insurance: sum(b => b.insurance), insuranceBills: sum(b => b.insurance_bills), approval: sum(b => b.approval), approvalBills: sum(b => b.approval_bills), unread: sum(b => b.unread), missing: sum(b => b.missing) };
+    credit: sum(b => b.credit), creditBills: sum(b => b.credit_bills), insurance: sum(b => b.insurance), insuranceBills: sum(b => b.insurance_bills), approval: sum(b => b.approval), approvalBills: sum(b => b.approval_bills), unread: sum(b => b.unread) };
 }
 export type BranchSort = "name" | "collected" | "owed" | "share" | "missing" | "last";
 // Branches with nothing to compare always come last, whichever way the column is sorted.

@@ -32,7 +32,7 @@ test("totals add up and unused branches always sort last", () => {
   assert.deepEqual(names("owed", true), ["B", "A", "Idle", "Empty"]); assert.deepEqual(names("owed", false), ["A", "B", "Idle", "Empty"]); assert.deepEqual(names("name", false), ["A", "B", "Empty", "Idle"]);
 });
 test("neighbouring missing numbers share a row", () => {
-  const miss = (invoice: string, after: string): MissingInvoice => ({ branch_id: "b", series: "TXA26-", type: null, invoice, from: "2026-12-01", to: "2026-12-02", after, before: "x", draft_by: null });
+  const miss = (invoice: string, after: string): MissingInvoice => ({ branch_ids: ["b"], series: "TXA26-", type: null, invoice, from: "2026-12-01", to: "2026-12-02", after, before: "x", draft_by: null });
   assert.deepEqual(gapRows([miss("TXA26-105", "TXA26-104"), miss("TXA26-103", "TXA26-101"), miss("TXA26-102", "TXA26-101")]).map(g => g.map(m => m.invoice)), [["TXA26-105"], ["TXA26-102", "TXA26-103"]]);
 });
 test("page requests are checked before they reach the database", () => {
