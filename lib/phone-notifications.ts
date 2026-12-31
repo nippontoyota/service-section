@@ -1,8 +1,8 @@
-import { canApprove, type Staff } from "./desk";
+import { isUploaderRole, canApprove, type Staff } from "./desk";
 
-// Mirrors push_eligible in 202612290002_phone_notifications.sql. The server decides; this only
+// Mirrors push_eligible in 202612310003_cars_by_vin_and_advisor_alerts.sql. The server decides; this only
 // chooses who is offered notifications.
-export const getsNotifications = (staff: Staff) => staff.role === "bp_team_leader" || (staff.role === "team_leader" && canApprove(staff));
+export const getsNotifications = (staff: Staff) => isUploaderRole(staff.role) || staff.role === "bp_team_leader" || (staff.role === "team_leader" && canApprove(staff));
 // iPhones and iPads only allow notifications for a site opened from the Home Screen. An iPad calls itself a Mac.
 export const isApplePhone = (agent: string, touchPoints: number) => /iPhone|iPad|iPod/.test(agent) || (/Macintosh/.test(agent) && touchPoints > 1);
 export type PhoneState = "on" | "off" | "blocked" | "add-to-home" | "unsupported";

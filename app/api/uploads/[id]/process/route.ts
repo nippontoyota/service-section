@@ -76,6 +76,9 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       connection_key_type: "unmatched",
       status: bill.vin && bill.vehicleNo && bill.customerName ? "ready" : "needs_review",
       uploaded_by: auth.user.id,
+      // Most bills are paid in full, so that answer is already chosen. Body and paint and extended warranty
+      // bills are usually an insurer's, so those advisors still choose.
+      ...(auth.profile.role !== "service_advisor_bp" && !bill.document.billType.startsWith("Extended warranty") ? { payment_route: "ordinary" } : {}),
     }));
     const { error: clearError } = await service.from("bills").delete().eq("upload_id", id);
     if (clearError) throw clearError;

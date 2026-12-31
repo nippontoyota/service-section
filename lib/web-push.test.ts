@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createDecipheriv, createECDH, createPublicKey, hkdfSync, randomBytes, verify } from "node:crypto";
 import test from "node:test";
-import { cancellationMessage, requestMessage } from "./notify";
+import { cancellationMessage, decisionMessage, leftMessage, paidMessage, reminderMessage, requestMessage } from "./notify";
 import { encryptPush, normalizePhone, pushKey, pushSignature, sendPush, type PushPhone } from "./web-push";
 
 const b = (s: string) => Buffer.from(s, "base64url");
@@ -25,6 +25,13 @@ test("encryption matches the published RFC 8291 example", () => {
   assert.equal(sender.getPublicKey().toString("base64url"), "BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8");
   const sent = encryptPush("When I grow up, I want to be a watermelon", { p256dh: "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4", auth: "BTBZMqHH6r4Tts7J_aSIgg" }, b("DGv6ra1nlYgDCS1FRnbzlw"), sender);
   assert.equal(sent.toString("base64url"), "DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A_yl95bQpu6cVPTpK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN");
+});
+test("an advisor's alerts say what happened without naming the customer or the car", () => {
+  assert.deepEqual(decisionMessage({ state: "returned", kind: "credit", bill_id: "b" }, "s"), { title: "Credit request returned", body: "Open it to see why and send it again.", tag: "s", bill: "b" });
+  assert.equal(decisionMessage({ state: "approved", kind: "insurance", bill_id: "b" }, "s").title, "Insurance request approved");
+  assert.deepEqual(paidMessage({ bills: 1, reference: "INV-1", amount_paise: 100000, bill_id: "b" }), { title: "Bill paid", body: "INV-1, ₹1,000.00", tag: "paid-b", bill: "b" });
+  assert.equal(paidMessage({ bills: 2, reference: "INV-1", amount_paise: 100000, bill_id: "b" }).body, "2 bills, ₹1,000.00"); assert.equal(leftMessage({ bills: 1, reference: null, bill_id: "b" }).body, "Your bill went out through the gate.");
+  assert.deepEqual(reminderMessage({ by: "Asha" }, "g"), { title: "Your bill is needed", body: "Asha is waiting for your department's bill. Open BillDesk to see which car.", tag: "remind-g" });
 });
 test("the signature is BillDesk's, for that phone service only, and the key never changes", () => {
   const pair = pushKey(secret), now = Date.UTC(2026, 11, 29);

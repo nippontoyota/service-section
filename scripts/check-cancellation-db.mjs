@@ -354,7 +354,10 @@ await check_("phone notifications reach exactly the people who can act", async (
   const save = async (key, endpoint = url(key), hash = session) => (await one("select app_save_push($1,$2,$3,'k','a') ok", [staff[key], hash, endpoint])).ok;
   const everyone = ["pTl", "pSm", "pBpm", "pBptl", "qTl"];
   for (const key of everyone) assert.equal(await save(key), true, key);
-  for (const key of ["pSa", "pBp", "pAcc", "pCs", "pCash", "admin", "accounts"]) assert.equal(await save(key), false, key);
+  for (const key of ["pCash", "admin", "accounts"]) assert.equal(await save(key), false, key);
+  // Advisors have phones too, and none of the leaders' alerts below may reach them.
+  for (const key of ["pSa", "pBp", "pAcc", "pCs", "qSa"]) assert.equal(await save(key), true, key);
+  await db.query("update profiles set can_cancel_accessories=true where id=$1", [staff.pAcc]);
   const names = phones => phones.map(p => p.endpoint.split("/").at(-1)).sort();
   const told = async b => { const s = await caseOf(b), r = (await one("select app_push_request($1) r", [s.id])).r; return r && { ...r, phones: names(r.phones) }; };
   const pending = async (by, amount = 100000) => { const b = await submit(by, { amount }); await credit([b]); return b; };
@@ -612,5 +615,63 @@ await check_("a bank transfer is its own payment method and needs its reference"
   await db.query("update profiles set active=true where id=$1", [staff.cashier]);
   const pay = (b, method, transactionId) => db.query("select app_settle_bills($1,$2,$3)", [staff.cashier, randomUUID(), JSON.stringify({ action: "collect_batch", payer: "customer", details: {}, entries: [{ billId: b.id, amountPaise: b.amount, method, transactionId }] })]);
   const b = await submit("sa"); await assert.rejects(pay(b, "Bank Transfer", null), /reference required/); await pay(b, "Bank Transfer", "UTR123"); assert.deepEqual((await db.query("select method, transaction_id from payments where bill_id=$1", [b.id])).rows, [{ method: "Bank Transfer", transaction_id: "UTR123" }]);
+});
+await check_("one car's bills come together by VIN, whatever the customer record", async () => {
+  await db.query("update profiles set active=true where id=any($1)", [[staff.sa, staff.acc1, staff.bp, staff.cs, staff.tl]]);
+  let n = 0; const chassis = () => "MBJTESTCAR" + String(1000000 + ++n), group = async b => one("select g.* from bill_groups g join bills b on b.group_id=g.id where b.id=$1", [b.id]);
+  const others = (departments = ["accessories"], totalCount = 2) => ({ others: { hasOtherBills: true, departments, totalCount } });
+  // The usual fault: the accessories bill has no customer ID, so it is a different customer record.
+  const v1 = chassis(), a = await submit("sa", { vin: v1, vehicle: "KL05AA1111" }, others()); assert.equal((await group(a)).status, "waiting"); await assert.rejects(collect([a]), /still need to upload/);
+  assert.equal(await seen("acc1", a), undefined, "not theirs yet");
+  const b = await submit("acc1", { vin: v1, vehicle: "", customer: null }); assert.equal((await group(b)).id, (await group(a)).id); assert.equal((await group(a)).status, "complete");
+  assert.notEqual((await row(a)).customer_id, (await row(b)).customer_id, "customer records and payments stay apart"); await collect([a]); await collect([b]);
+  // Each sees the other's bill for that car, and nobody else does.
+  assert.ok(await seen("sa", b)); assert.ok(await seen("acc1", a)); assert.equal(await seen("acc2", a), undefined); assert.equal(await seen("accB", a), undefined);
+  // The other way round: the accessories bill came first and said nothing.
+  const v2 = chassis(), early = await submit("acc1", { vin: v2, customer: null }), late = await submit("sa", { vin: v2 }, others()); assert.equal((await group(early)).id, (await group(late)).id); assert.equal((await group(late)).status, "complete");
+  // Three expected: two here is still waiting, and a person's own department is not pulled in by mistake.
+  const v3 = chassis(), acc = await submit("acc1", { vin: v3 }), other = await submit("cs", { vin: v3 }), sa3 = await submit("sa", { vin: v3 }, others(["accessories", "service_advisor_bp"], 3)); assert.equal((await group(acc)).id, (await group(sa3)).id); assert.equal(await group(other), undefined, "counter sale was not said"); assert.equal((await group(sa3)).status, "waiting");
+  await submit("bp", { vin: v3 }); assert.equal((await group(sa3)).status, "complete");
+  // Not another branch's, not last month's, not a car that already left, not a cancelled bill, not a part-read VIN.
+  const v4 = chassis(), far = await submit("accB", { vin: v4 }), old = await submit("acc1", { vin: v4 }), gone = await submit("acc1", { vin: v4 }), dead = await submit("acc1", { vin: v4 });
+  await db.query("update uploads set confirmed_at=now()-interval '8 days' where id=$1", [old.upload]); await db.query("update bills set cancelled_at=now(), cancelled_by=$2, cancellation_reason='x' where id=$1", [dead.id, staff.tl]);
+  await db.query("update bills set vin='', vehicle_no_display='KL05AA4444' where id=$1", [gone.id]); await collect([gone]); assert.equal((await check(await issue(gone), true)).confirmed, true); await db.query("update bills set vin=$2 where id=$1", [gone.id, v4]);
+  const s4 = await submit("sa", { vin: v4, vehicle: "KL05AA4444" }, others()); for (const x of [far, old, gone, dead]) assert.equal(await group(x), undefined); assert.equal((await group(s4)).status, "waiting");
+  const half = await submit("sa", { vin: "MBJ123", vehicle: "KL05AA5555" }, others()), alsoHalf = await submit("acc1", { vin: "MBJ123", vehicle: "KL05AA6666" }); assert.equal(await group(alsoHalf), undefined); assert.equal((await group(half)).status, "waiting");
+  // Without a VIN the plate and customer still work, as before.
+  const p1 = await submit("sa", { customer: "PLATE1", vehicle: "KL05AA7777" }, others()), p2 = await submit("acc1", { customer: "PLATE1", vehicle: "KL05AA7777", amount: 4200 }); assert.equal((await group(p2)).id, (await group(p1)).id);
+  // A group left open from an earlier visit does not take this visit's bill.
+  const v6 = chassis(), open = await submit("sa", { vin: v6, vehicle: "KL05AA8888" }, others()); await db.query("update uploads set confirmed_at=now()-interval '9 days' where id=$1", [open.upload]); await db.query("update bills set created_at=now()-interval '9 days' where id=$1", [open.id]);
+  const again = await submit("acc1", { vin: v6, vehicle: "", customer: null }); assert.equal(await group(again), undefined); assert.equal((await group(open)).status, "waiting");
+  // An earlier visit's bill stays with the person who made it.
+  const v5 = chassis(), past = await submit("sa", { vin: v5 }); await db.query("update bills set created_at=now()-interval '9 days' where id=$1", [past.id]); await submit("acc1", { vin: v5 }); assert.equal(await seen("acc1", past), undefined);
+});
+await check_("advisors are told about their own bills, and can remind another department", async () => {
+  await db.query("update profiles set active=true where id=any($1)", [[staff.sa, staff.acc1, staff.acc2, staff.accB, staff.tl, staff.cashier, staff.guard]]);
+  const save = (key, name = key) => db.query("select app_save_push($1,$2,$3,'k','a')", [staff[key], "b".repeat(64), "https://fcm.googleapis.com/adv-" + name]);
+  await db.query("delete from push_subscriptions"); for (const key of ["sa", "acc1", "acc2", "accB", "tl"]) await save(key);
+  const names = phones => phones.map(p => p.endpoint.split("adv-")[1]).sort(), decision = async id => (await one("select app_push_decision($1) r", [id])).r;
+  // Approved and returned.
+  const c = await submit("sa", { amount: 500000 }); await credit([c]); const id = (await caseOf(c)).id; assert.equal(await decision(id), null); await step("sa", "submit_request", c); assert.equal(await decision(id), null);
+  await step("tl", "return_request", c, { reason: "Add the due date" }); let d = await decision(id); assert.deepEqual([d.state, d.kind, d.bill_id, names(d.phones)], ["returned", "credit", c.id, ["sa"]]);
+  await step("sa", "submit_request", c); await step("tl", "approve_request", c, { kind: "credit", details: { ...details, responsibleStaffId: staff.sa }, entries: [{ billId: c.id, creditPaise: c.amount }] }); d = await decision(id); assert.deepEqual([d.state, names(d.phones)], ["approved", ["sa"]]);
+  // Paid: one alert each, and only for bills now paid in full.
+  const paid = async bills => (await one("select app_push_paid($1) r", [JSON.stringify(bills.map(b => b.id))])).r;
+  const x = await submit("sa", { customer: "PAY", amount: 1000 }), y = await submit("sa", { customer: "PAY", amount: 2000 }), z = await submit("acc1", { customer: "PAY", amount: 4000 }), w = await submit("acc1", { customer: "PAY", amount: 8000 });
+  assert.deepEqual(await paid([x, y, z, w]), []); await collect([x, y, z]);
+  assert.deepEqual((await paid([x, y, z, w])).map(r => [r.bills, r.amount_paise, names(r.phones)]).sort((p, q) => q[0] - p[0]), [[2, 3000, ["sa"]], [1, 4000, ["acc1"]]]);
+  // Left.
+  const g = await submit("sa", { vehicle: "KL05BB1111" }); await collect([g]); const pass = await issue(g), left = async () => (await one("select app_push_left($1) r", [pass.hash])).r;
+  await check(pass); assert.deepEqual(await left(), []); assert.equal((await check(pass, true)).confirmed, true); assert.deepEqual((await left()).map(r => [r.bills, r.bill_id, names(r.phones)]), [[1, g.id, ["sa"]]]); assert.notEqual((await check(pass, true)).confirmed, true, "a second scan tells nobody");
+  // Remind.
+  const r1 = await submit("sa", { vin: "MBJTESTCAR9000001" }, { others: { hasOtherBills: true, departments: ["accessories", "service_advisor_bp"], totalCount: 3 } }), gid = (await row(r1)).group_id;
+  const remind = who => one("select app_remind_group($1,$2) r", [staff[who], gid]), asked = async who => (await one("select app_desk_current($1) s", [staff[who]])).s.asked;
+  await assert.rejects(remind("acc1"), /Only staff with a bill/); assert.deepEqual(await asked("acc1"), []);
+  const sent = (await remind("sa")).r; assert.deepEqual([sent.by, sent.departments, names(sent.phones)], ["sa", ["accessories", "service_advisor_bp"], ["acc1", "acc2"]]); await assert.rejects(remind("sa"), /less than 30 minutes/);
+  assert.deepEqual((await asked("acc1")).map(q => [q.id, q.by, q.by_role]), [[gid, "sa", "service_advisor"]]); for (const who of ["sa", "accB", "cs", "cashier", "tl"]) assert.deepEqual(await asked(who), [], who);
+  // Once accessories send theirs, only body and paint is still asked.
+  await submit("acc1", { vin: "MBJTESTCAR9000001" }); assert.deepEqual(await asked("acc2"), []); assert.equal((await asked("bp")).length, 1);
+  await db.query("select app_bill_group_release($1,$2,'No more')", [staff.sa, gid]); assert.deepEqual(await asked("bp"), []); await assert.rejects(remind("sa"), /Nothing is missing/);
+  for (const role of ["anon", "authenticated"]) assert.equal((await one("select bool_or(has_function_privilege($1,oid,'execute')) p from pg_proc where proname in ('car_vin','push_phones','app_push_decision','app_push_paid','app_push_left','app_remind_group','group_missing','desk_asked')", [role])).p, false);
 });
 console.log(passed + " passed" + (process.exitCode ? ", with failures" : "")); process.exit();

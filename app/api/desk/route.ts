@@ -8,7 +8,7 @@ import { approvalActions, normalizeApprovalRequest } from "@/lib/approval";
 import { normalizeSettlementRequest } from "@/lib/settlement";
 import { hasTwoSides } from "@/lib/bill-side";
 import { isHeadOffice } from "@/lib/head-office";
-import { notifyRequest } from "@/lib/notify";
+import { notifyDecision, notifyPaid, notifyReminder, notifyRequest } from "@/lib/notify";
 export const runtime = "nodejs";
 export const maxDuration = 60;
 const json = (value: unknown, status = 200) => NextResponse.json(value, { status, headers: { "Cache-Control": "no-store" } });
@@ -42,6 +42,7 @@ export async function POST(request: Request) {
       const { error } = await service.rpc("app_approval_action", { staff: user.id, request_id: payload.requestId, payload });
       if (error) throw new Error(error.code === "PGRST202" ? "Apply the Team Leader migration before using this workflow." : error.message);
       if (payload.action === "submit_request" && payload.settlementId) after(() => notifyRequest(service, payload.settlementId!));
+      if (["approve_request", "return_request"].includes(payload.action) && payload.settlementId) after(() => notifyDecision(service, payload.settlementId!));
     } else if (body.action === "find_employee") {
       if (!isUploaderRole(profile.role) && !reviewsRequests(profile)) throw new Error("Advisor or Team Leader role required");
       if (typeof body.employeeId !== "string" || body.employeeId.length > 40) throw new Error("Employee ID required");
@@ -52,12 +53,14 @@ export async function POST(request: Request) {
       const payload = normalizeSettlementRequest(body);
       const { error } = await service.rpc("app_settle_bills", { staff: user.id, request_id: payload.requestId, payload });
       if (error) throw new Error(error.code === "PGRST202" ? "Apply the settlements database migration before recording this collection." : error.message);
+      if (payload.action === "collect_batch") after(() => notifyPaid(service, [...new Set(payload.entries!.filter(e => e.amountPaise > 0).map(e => e.billId))]));
     } else if (["approve", "collect", "reverse"].includes(body.action)) {
       const method = body.action === "collect" ? paymentMethod(body.method, body.otherMethod) : "";
       const reference = body.action === "collect" ? transactionId(body.transactionId, method) : null;
       const { error } = await service.rpc("app_desk_action", { staff: user.id, action: body.action, target: body.target, reason: body.reason ?? "", payment_method: method, ...(reference ? { transaction_id: reference } : {}) });
       if (error?.code === "PGRST202") throw new Error("Transaction IDs require the latest database migration. Ask your administrator to apply it.");
       if (error) throw new Error(error.code === "23505" ? "This invoice has already been approved. Open the existing bill." : error.message);
+      if (body.action === "collect") after(() => notifyPaid(service, [body.target]));
     } else if (body.action === "cancel_bill") {
       // Which of these roles answers for this particular bill is decided in the database.
       if (!["team_leader", "bp_team_leader", "accessories", "counter_sale"].includes(profile.role)) throw new Error("You are not authorised to cancel bills");
@@ -89,6 +92,11 @@ export async function POST(request: Request) {
       const { error } = await service.rpc("app_bill_group_release", { staff: user.id, target_group: body.target, reason: body.reason ?? "" });
       if (error?.code === "PGRST202") throw new Error("Multi-bill declarations require the latest database migration. Ask your administrator to apply it.");
       if (error) throw new Error(error.message);
+    } else if (body.action === "remind_bill_group") {
+      if (!isUploaderRole(profile.role)) throw new Error("Service advisor role required");
+      const { data, error } = await service.rpc("app_remind_group", { staff: user.id, target: body.target });
+      if (error) throw new Error(error.code === "PGRST202" ? "Reminders require the latest database migration. Ask your administrator to apply it." : error.message);
+      after(() => notifyReminder(service, body.target, data));
     } else if (body.action === "reextract") {
       if (profile.role !== "super_admin") throw new Error("Super admin role required");
       const { data: bill } = await service.from("bills").select("*").eq("id",body.target).single();

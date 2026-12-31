@@ -52,7 +52,9 @@ export type Audit = { id: string; bill_id: string | null; actor_id: string | nul
 export type DraftUpload = { id: string; original_filename: string; status: string; processing_error: string | null; bills: DeskBill[] };
 export type Snapshot = { drafts?: DraftUpload[]; bills: DeskBill[]; payments: Payment[]; staff: Staff[]; audit: Audit[]; branches?: Branch[]; as_of: string; schema_version?: number;
   // Finished bills left out of this answer, and the day before which they were last touched.
-  older?: number; cutoff?: string };
+  older?: number; cutoff?: string;
+  // Cars another department has asked this person's department to send its bill for.
+  asked?: { id: string; vehicle: string; at: string; by: string; by_role: string }[] };
 export type Metric = "paid" | "unpaid" | "pending";
 export const paymentMethods = ["Cash", "GPay", "Card", "Bank Transfer", "Cheque", "Demand Draft", "Other"] as const;
 // An insurance company pays straight into the bank, never in cash or by card.

@@ -9,6 +9,7 @@ export type BillGroup = {
   id: string; customer_id: string; vehicle: string; status: "waiting" | "complete";
   declared_departments: string[]; declared_total: number; declared_by: string;
   created_at: string; completed_at: string | null; completed_by: string | null; release_reason: string | null;
+  reminded_at?: string | null; reminded_by?: string | null;
 };
 export type BillGroupDeclaration = { hasOtherBills: boolean; departments?: string[]; totalCount?: number };
 
@@ -59,6 +60,17 @@ export function demoDeclareBillGroups(snapshot: Snapshot, actor: Pick<Staff, "id
       }
     }
   }
+}
+
+// Demo-mode equivalent of app_remind_group, without the phones.
+export function demoRemindGroup(snapshot: Snapshot, actor: Staff, groupId: string): Snapshot {
+  const next = structuredClone(snapshot), bills = next.bills.filter(b => b.group?.id === groupId), now = new Date().toISOString();
+  if (!bills.some(b => b.uploaded_by === actor.id)) throw new Error("Only staff with a bill for this car can send a reminder");
+  if (bills[0].group!.status !== "waiting") throw new Error("Nothing is missing for this car any more. Refresh to see it.");
+  if (Date.parse(bills[0].group!.reminded_at || "") > Date.parse(now) - 1800000) throw new Error("A reminder was sent less than 30 minutes ago");
+  for (const b of bills) b.group = { ...b.group!, reminded_at: now, reminded_by: actor.id };
+  next.as_of = now;
+  return next;
 }
 
 // Demo-mode equivalent of app_bill_group_release.

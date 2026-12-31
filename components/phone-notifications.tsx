@@ -34,7 +34,7 @@ export function NotificationMenuButton({ phone }: { phone: PhoneNotifications })
   return phone.offered ? <button className="sd-plain" onClick={() => { phone.setShown(true); window.scrollTo({ top: 0 }); }}><Bell size={16}/>{phone.state === "on" ? "Notifications on" : "Turn on notifications"}</button> : null;
 }
 
-export function NotificationPanel({ phone, cancelsOnly }: { phone: PhoneNotifications; cancelsOnly: boolean }) {
+export function NotificationPanel({ phone, what }: { phone: PhoneNotifications; what: string }) {
   const [busy, setBusy] = useState(false), [message, setMessage] = useState("");
   if (!phone.shown) return null;
   const { state, setState, setShown, key } = phone;
@@ -52,7 +52,6 @@ export function NotificationPanel({ phone, cancelsOnly }: { phone: PhoneNotifica
   });
   const turnOff = () => run(async () => { await disablePhone(); setState("off"); setHidden(true); return "Notifications are off on this phone."; });
   const close = () => { if (state !== "on") setHidden(true); setShown(false); };
-  const what = cancelsOnly ? "a bill needs cancelling" : "a request needs your approval or a bill needs cancelling";
   return <section className="sd-panel sd-phone-panel" aria-label="Phone notifications"><Bell size={22} aria-hidden="true"/>
     <div><h2>{state === "on" ? "Notifications are on" : "Get notified on this phone"}</h2>
       {state === "on" ? <p>This phone tells you when {what}. Signing out stops it.</p>

@@ -1,8 +1,9 @@
 import { createHmac, randomUUID } from "node:crypto";
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { AuthenticationError, requireRole } from "./supabase-server";
 import { hashBillCode } from "./customer-bill-links";
 import { gateCodePattern, gatePrivateHeaders } from "./gate-pass";
+import { notifyLeft } from "./notify";
 export function codeForGatePass(id: string) {
  const secret = process.env.GATE_PASS_SIGNING_SECRET;
  if (!secret || Buffer.byteLength(secret) < 32) throw new Error("Gate passes are not configured. Contact the administrator.");
@@ -20,6 +21,8 @@ export async function checkGatePass(request: Request, confirmExit: boolean) {
   if (typeof code !== "string" || !gateCodePattern.test(code)) return gateJson({ status: "Invalid" });
   const { data, error } = await service.rpc("app_check_gate_pass", { staff: profile.id, pass_hash: hashBillCode(code), confirm_exit: confirmExit });
   if (error || !data) throw new Error("Verification failed");
+  // Only the scan that let the car out is marked confirmed; a second scan of the same pass is not.
+  if (data.confirmed === true) after(() => notifyLeft(service, hashBillCode(code)));
   return gateJson(data);
  } catch (e) {
   return gateJson({ error: "Unable to verify—retry" }, e instanceof AuthenticationError ? 401 : 503);
