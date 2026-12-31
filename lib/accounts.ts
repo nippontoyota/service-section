@@ -1,6 +1,7 @@
 import { arrangementApproved } from "./approval";
 import { balance, billType, indiaDate, isCancelled, isPaid, isSupportingNote, paymentMethods, type DeskBill, type Payment, type Snapshot } from "./desk";
-import { payerBalance } from "./settlement";
+import { periodDays, type Period } from "./head-office";
+import { payerBalance, submittedDay } from "./settlement";
 
 export type MoneyMethod = typeof paymentMethods[number];
 // Card was typed under "Other" before it had its own choice: "Other: CARD PYMT" is card money.
@@ -41,10 +42,22 @@ export function collectionLines(snapshot: Snapshot): CollectionLine[] {
 // Reversals are negative, so totals stay right. An insurer pays the bank directly, so its money
 // never joins what the cashier collected.
 export const linesInView = (lines: CollectionLine[], view: CollectionView | null) => lines.filter(l => view === null || (view === "insurer" ? l.insurer : !l.insurer && (view === "customer" || l.method === view)));
-// What the cashier took from customers on one day, whenever the bill was made, in the order it is entered in Tally.
-export function dayReceipts(snapshot: Snapshot, day: string) {
-  const lines = collectionLines(snapshot).filter(l => l.day === day && !l.insurer).map(l => ({ ...l, group: receiptGroup(l.payment.method) })).reverse();
+// The days a money page shows. Today and the quick choices move on by themselves at midnight.
+export type DayChoice = { kind: Exclude<Period, "custom"> } | { kind: "day"; from: string } | { kind: "range"; from: string; to: string };
+export function chosenDays(choice: DayChoice, today: string): { from: string; to: string } {
+  if (choice.kind === "day") return { from: choice.from, to: choice.from };
+  return choice.kind === "range" ? { from: choice.from, to: choice.to } : periodDays(choice.kind, today);
+}
+// What the cashier took from customers on these days, whenever the bill was made, in the order it is entered in Tally.
+export function dayReceipts(snapshot: Snapshot, from: string, to = from) {
+  const lines = collectionLines(snapshot).filter(l => l.day >= from && l.day <= to && !l.insurer).map(l => ({ ...l, group: receiptGroup(l.payment.method) })).reverse();
   return receiptGroups.map(group => { const rows = lines.filter(l => l.group === group); return { group, rows, total: linesTotal(rows) }; });
+}
+// One line for each day that has receipts, so a range can still be matched with Tally day by day.
+export function receiptsByDay(groups: ReturnType<typeof dayReceipts>) {
+  const days = new Map<string, Record<ReceiptGroup, number>>();
+  for (const { group, rows } of groups) for (const r of rows) { const totals = days.get(r.day) ?? { Cash: 0, FT: 0, Card: 0, "Cheque / DD": 0, Other: 0 }; totals[group] += r.payment.amount_paise; days.set(r.day, totals); }
+  return [...days].sort(([a], [b]) => a.localeCompare(b)).map(([day, totals]) => ({ day, totals, total: Object.values(totals).reduce((sum, n) => sum + n, 0) }));
 }
 export const linesTotal = (lines: CollectionLine[]) => lines.reduce((sum, l) => sum + l.payment.amount_paise, 0);
 
@@ -68,9 +81,9 @@ export const billKind = (b: DeskBill): BillKind => b.settlement && !b.settlement
 export const billKindNames: Record<BillKind, string> = { cash: "Cash", credit: "Credit", insurance: "Insurance" };
 // Submitted bills, newest first. Cancelled bills and notes with no amount show under All only and
 // never count in a total.
-export function accountsBills(snapshot: Snapshot, filter: { kind?: BillKind | ""; advisor?: string; query?: string } = {}) {
+export function accountsBills(snapshot: Snapshot, filter: { kind?: BillKind | ""; advisor?: string; query?: string; from?: string; to?: string } = {}) {
   const text = filter.query?.trim().toLowerCase() ?? "", at = (b: DeskBill) => Date.parse(b.uploads!.confirmed_at!);
-  const all = snapshot.bills.filter(b => b.uploads?.confirmed_at && (!filter.kind || billKind(b) === filter.kind) && (!filter.advisor || b.uploaded_by === filter.advisor)
+  const all = snapshot.bills.filter(b => b.uploads?.confirmed_at && (!filter.kind || billKind(b) === filter.kind) && (!filter.advisor || b.uploaded_by === filter.advisor) && (!filter.from || submittedDay(b) >= filter.from) && (!filter.to || submittedDay(b) <= filter.to)
     && (!text || [b.token_number, b.customer_name, b.customer_reference, b.vehicle_no_display, b.vin, b.invoice_reference, b.job_card_reference, billType(b), b.field_confidence?.document?.billedTo].some(v => v?.toLowerCase().includes(text))))
     .sort((x, y) => at(y) - at(x) || x.id.localeCompare(y.id));
   const counted = all.filter(b => !isCancelled(b) && !isSupportingNote(b)), received = new Map<string, Payment[]>();

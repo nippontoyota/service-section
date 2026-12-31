@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { fixtureSnapshot } from './test-fixtures';
-import { accountsBills, billMoney, collectionLines, dayReceipts, findPayments, linesInView, linesTotal, moneyMethod, receiptGroup, unpaidCredit, type CollectionView } from './accounts';
+import { accountsBills, billMoney, chosenDays, collectionLines, dayReceipts, findPayments, linesInView, linesTotal, moneyMethod, receiptGroup, receiptsByDay, unpaidCredit, type CollectionView } from './accounts';
 import { spreadsheet } from './spreadsheet';
 import { report, type Payment } from './desk';
 import type { Settlement } from './settlement';
@@ -30,6 +30,25 @@ test('the day of receipts counts money received that day, whenever the bill was 
  assert.deepEqual(of('Cash').rows.map(r => r.payment.id), ['early', 'back', 'late'], 'in the order they were recorded'); assert.equal(of('Cash').total, 700, 'a reversal is taken off');
  assert.equal(of('FT').total, 21000, 'the insurer\'s transfer is not the cashier\'s'); assert.equal(of('Card').total, 0); assert.equal(of('Other').total, 300);
  assert.equal(day.reduce((n, g) => n + g.total, 0), 22000, 'the heads add up to everything the cashier took');
+});
+
+test('a range of days includes both ends and splits into the same days', () => {
+ const data = fixtureSnapshot(); data.payments = [pay('before', 'sample-0', 1, 'Cash', '2026-12-27T18:29:59Z'), pay('first', 'sample-0', 1000, 'Cash', '2026-12-27T18:30:00Z'), pay('ft', 'sample-1', 2000, 'GPay', '2026-12-28T05:00:00Z'), pay('last', 'sample-2', 4000, 'Card', '2026-12-30T18:29:59Z'), pay('after', 'sample-0', 1, 'Cash', '2026-12-30T18:30:00Z'), pay('ins', 'sample-3', 9, 'Cheque', '2026-12-29T05:00:00Z', { payer: 'insurer' })];
+ const range = dayReceipts(data, '2026-12-28', '2026-12-30'), days = receiptsByDay(range), whole = range.reduce((n, g) => n + g.total, 0);
+ assert.equal(whole, 7000); assert.deepEqual(days.map(d => [d.day, d.total]), [['2026-12-28', 3000], ['2026-12-30', 4000]], 'days with no receipts are left out'); assert.equal(days.reduce((n, d) => n + d.total, 0), whole);
+ for (const d of days) for (const g of dayReceipts(data, d.day)) assert.equal(d.totals[g.group], g.total, 'each day matches that day on its own');
+ assert.deepEqual(receiptsByDay(dayReceipts(data, '2020-01-01', '2020-01-31')), []);
+});
+
+test('quick choices follow the calendar', () => {
+ assert.deepEqual(chosenDays({ kind: 'today' }, '2026-12-31'), { from: '2026-12-31', to: '2026-12-31' }); assert.deepEqual(chosenDays({ kind: 'today' }, '2027-01-01'), { from: '2027-01-01', to: '2027-01-01' }, 'moves on at midnight');
+ assert.deepEqual(chosenDays({ kind: 'month' }, '2026-12-31'), { from: '2026-12-01', to: '2026-12-31' }); assert.deepEqual(chosenDays({ kind: 'day', from: '2026-12-02' }, '2026-12-31'), { from: '2026-12-02', to: '2026-12-02' });
+ assert.deepEqual(chosenDays({ kind: 'range', from: '2026-12-02', to: '2026-12-09' }, '2026-12-31'), { from: '2026-12-02', to: '2026-12-09' });
+});
+
+test('all bills can be limited to the days they were submitted', () => {
+ const data = fixtureSnapshot(); data.bills.forEach((b, i) => { b.uploads!.confirmed_at = `2026-12-${10 + i}T05:00:00Z`; }); const count = (from?: string, to?: string) => accountsBills(data, { from, to }).views.all.length;
+ assert.equal(count(), data.bills.length); assert.equal(count('2026-12-11', '2026-12-12'), 2); assert.equal(count('2026-12-11'), data.bills.length - 1); assert.equal(count(undefined, '2026-12-10'), 1); assert.equal(count('2027-01-01'), 0);
 });
 
 test('a sheet can carry its totals above the table', () => {

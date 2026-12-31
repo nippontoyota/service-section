@@ -739,6 +739,20 @@
 .sd-advisor-list .sd-trend:first-child{padding-top:0}
 .sd-advisor-list .sd-trend:last-child{padding-bottom:0}
 @media(max-width:760px){.sd-tl-insights-grid{grid-template-columns:1fr}}
+.sd-app .sd-day-picker>label{display:flex;align-items:center;gap:8px;font-size:13px}
+.sd-app .sd-day-picker>label input{width:170px;min-height:44px;padding:9px 11px}
+.sd-quick-days{display:flex;flex-wrap:wrap;gap:6px}
+.sd-app .sd-quick-days button{min-height:44px;padding:8px 13px;transition:none}
+.sd-app .sd-quick-days button[aria-pressed=true]{background:var(--sd-ink);border-color:var(--sd-ink);color:#fff}
+.sd-app .sd-bill-tools{justify-content:flex-start}
+.sd-app .sd-bill-tools>label:not(.sd-search){flex:0 1 152px}
+.sd-app .sd-still-loading{margin-bottom:16px;border-radius:8px}
+.sd-app .sd-by-day{margin-bottom:18px}
+.sd-app .sd-by-day table{font-size:14px;font-variant-numeric:tabular-nums}
+.sd-app .sd-by-day td{padding-top:11px;padding-bottom:11px}
+.sd-app .sd-by-day .sd-invoice{font-size:14px}
+.sd-app .sd-by-day :is(th,td):not(:first-child){text-align:right}
+@media(max-width:640px){.sd-day-methods.sd-day-methods{grid-template-columns:repeat(auto-fit,minmax(135px,1fr))}.sd-day-method>strong{white-space:nowrap}.sd-app .sd-day-picker>label{flex:1 1 40%;display:grid;gap:4px}.sd-app .sd-day-picker>label input{width:100%}.sd-quick-days{width:100%}.sd-app .sd-quick-days button{flex:1 1 30%}}
 .sd-app .sd-receipt-note{margin:-8px 0 16px}
 .sd-app .sd-older{margin:0 0 14px;font-size:13px;color:var(--sd-muted)}
 .sd-phone-panel{display:flex;gap:14px;align-items:flex-start;margin-bottom:18px;border-left:4px solid var(--sd-accent)}
