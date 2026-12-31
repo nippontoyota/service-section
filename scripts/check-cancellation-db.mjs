@@ -694,4 +694,45 @@ await check_("an advisor finds a vehicle's past bills and unpaid credit, in thei
   await collect([owed]); assert.deepEqual((await look("sa", plate)).credit, []);
   for (const role of ["anon", "authenticated"]) assert.equal((await one("select bool_or(has_function_privilege($1,oid,'execute')) p from pg_proc where proname in ('app_vehicle_history','history_lines')", [role])).p, false);
 });
+await check_("leaders record credit payments, accounts and the cashier record both shares, and a leader's cash waits for the cashier", async () => {
+  await db.query("update profiles set active=true where id=any($1)", [[staff.sa, staff.bp, staff.acc1, staff.tl, staff.oversight, staff.bptl, staff.cashier, staff.accounts, staff.tlB]]);
+  await person("payBpm", "bp_team_leader", "AAA1"); await db.query("update profiles set manager=true where id=$1", [staff.payBpm]); await person("cashB", "cashier", "BBB1"); await person("accHO", "accounts_head", null);
+  const pay = (who, b, amountPaise, method = "Cash", payer = "customer") => db.query("select app_settle_bills($1,$2,$3)", [staff[who], randomUUID(), JSON.stringify({ action: "collect_batch", payer, details: {}, entries: [{ billId: b.id, amountPaise, method, transactionId: ["Cash"].includes(method) ? null : "R1" }] })]);
+  const rows = async b => (await db.query("select id, method, taken_by, handover_due due, handed_over_at is not null handed, amount_paise::int amount from payments where bill_id=$1 order by recorded_at, amount_paise desc", [b.id])).rows;
+  const approve = async (b, kind = "credit") => { const form = { ...details, insurer: "X", responsibleStaffId: staff[b.by] }, entries = [kind === "credit" ? { billId: b.id, creditPaise: b.amount } : { billId: b.id, insurerPaise: 60000 }];
+    await request(b.by, { action: "save_request", kind, details: form, entries }); await step(b.by, "submit_request", b); await step(b.by === "bp" ? "payBpm" : "tl", "approve_request", b, { kind, details: form, entries }); return b; };
+  // Nobody records anything before approval, and nobody else afterwards.
+  const waiting = await submit("sa"); await credit([waiting]); await step("sa", "submit_request", waiting); for (const who of ["tl", "accounts", "cashier"]) await assert.rejects(pay(who, waiting, 100), /TL approval required/, who);
+  const c = await approve(await submit("sa"));
+  for (const [who, why] of [["oversight", /approves requests/], ["bptl", /approves requests/], ["payBpm", /Bill not found/], ["tlB", /Bill not found/], ["sa", /Cashier role/], ["admin", /Cashier role/], ["accHO", /cannot|can view/], ["cashB", /Bill not found/]]) await assert.rejects(pay(who, c, 100), why, who);
+  await assert.rejects(pay("tl", c, 100, "Cheque", "insurer"), /cashier or accounts/); await assert.rejects(pay("tl", c, 100001), /exceeds the outstanding balance/); assert.deepEqual(await rows(c), []);
+  // Before the cashier has accepted the request: cash waits, bank money does not.
+  assert.equal((await caseOf(c)).acknowledged_at, null); await pay("tl", c, 60000); await pay("tl", c, 15000, "Cheque"); await pay("tl", c, 10000, "GPay"); await pay("accounts", c, 5000); await pay("cashier", c, 10000);
+  assert.equal((await row(c)).status, "paid"); const all = await rows(c);
+  assert.deepEqual(all.map(p => [p.method, p.taken_by, p.due, p.handed]), [["Cash", "leader", true, false], ["Cheque", "leader", true, false], ["GPay", "leader", false, false], ["Cash", "accounts", false, false], ["Cash", "cashier", false, false]]);
+  // Paid, but the car still needs the cashier to accept the request first.
+  assert.match((await issue(c)).error, /not cleared/); await step("cashier", "acknowledge_request", c); const pass = await issue(c); assert.equal(pass.error, undefined); assert.equal((await check(pass, true)).confirmed, true);
+  // Only this branch's cashier confirms, only a leader's cash, and once.
+  const got = (who, ...ids) => one("select app_confirm_handover($1,$2) n", [staff[who], JSON.stringify(ids)]);
+  for (const who of ["tl", "accounts", "admin", "sa", "accHO"]) await assert.rejects(got(who, all[0].id), /Only the cashier/, who); await assert.rejects(got("cashB", all[0].id), /Payment not found/);
+  for (const id of [all[2].id, all[3].id, randomUUID()]) await assert.rejects(got("cashier", all[0].id, id), /Payment not found/); await assert.rejects(got("cashier"), /Choose the money/); assert.equal((await rows(c))[0].handed, false);
+  // Money still held keeps the bill on the cashier's quick workspace, however old it is.
+  const old = async () => (await one("select desk_is_old(b, (now()+interval '3 days')::date) o from bills b where id=$1", [c.id])).o; await step("tl", "issue_receipt", c); assert.equal(await old(), false);
+  assert.equal((await got("cashier", all[0].id, all[1].id)).n, 2); assert.equal((await got("cashier", all[0].id)).n, 0); assert.deepEqual((await rows(c)).slice(0, 2).map(p => p.handed), [true, true]); assert.equal(await old(), true);
+  assert.equal((await one("select count(*)::int n from audit_events where bill_id=$1 and action='handover_confirmed'", [c.id])).n, 2);
+  // A reversal: confirmed money leaves the receipts, money still held is no longer waiting and cannot be confirmed.
+  const reverse = id => db.query("select app_desk_action($1,'reverse',$2,'Wrong amount','',null)", [staff.admin, id]), undone = async id => one("select taken_by, handover_due due, handed_over_at is not null handed, amount_paise::int amount from payments where reversal_of=$1", [id]);
+  await reverse(all[0].id); assert.deepEqual(await undone(all[0].id), { taken_by: "leader", due: true, handed: true, amount: -60000 });
+  const d = await approve(await submit("sa")); await pay("tl", d, 100000); const [held] = await rows(d); await reverse(held.id); assert.equal((await undone(held.id)).handed, false); await assert.rejects(got("cashier", held.id), /reversed/);
+  assert.equal((await one("select handover_waiting(p) w from payments p where id=$1", [held.id])).w, false); await pay("cashier", d, 100000); assert.equal((await row(d)).status, "paid");
+  // Insurance: accounts and the cashier record either share, a leader neither. Ordinary bills stay with the cashier.
+  for (const [customer, insurer] of [["accounts", "cashier"], ["cashier", "accounts"]]) { const i = await approve(await submit("sa"), "insurance"); await assert.rejects(pay("tl", i, 100), /Only payments on credit/); await assert.rejects(pay("cashier", i, 60000, "Cash", "insurer"), /Cash is not valid/); await assert.rejects(pay(insurer, i, 60001, "Cheque", "insurer"), /exceeds/);
+    await pay(customer, i, 40000); await pay(insurer, i, 60000, "Cheque", "insurer"); assert.equal((await row(i)).status, "paid"); }
+  const plain = await submit("sa"); for (const who of ["accounts", "tl"]) await assert.rejects(pay(who, plain, 100000), /ordinary bills/, who); await assert.rejects(pay("cashier", plain, 100000, "Cheque", "insurer"), /exceeds/); await pay("cashier", plain, 100000);
+  // A BP Manager records BP credit.
+  const e = await approve(await submit("bp")); await pay("payBpm", e, 100000); assert.deepEqual((await rows(e)).map(p => [p.taken_by, p.due]), [["leader", true]]);
+  // The people involved can see who took it.
+  for (const who of ["tl", "cashier", "accounts"]) assert.equal((await snapshot(who)).payments.find(p => p.id === all[1].id)?.handed_over_to, staff.cashier, who);
+  for (const role of ["anon", "authenticated"]) assert.equal((await one("select bool_or(has_function_privilege($1,oid,'execute')) p from pg_proc where proname in ('app_confirm_handover','handover_waiting','app_settle_bills')", [role])).p, false);
+});
 console.log(passed + " passed" + (process.exitCode ? ", with failures" : "")); process.exit();

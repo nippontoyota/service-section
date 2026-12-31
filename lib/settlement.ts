@@ -1,5 +1,6 @@
 import { arrangementApproved, approvalState, cashierAccessible, type ApprovalEntry, type ApprovalState, type Followup } from "./approval";
-import { balance, collected, customerKey, indiaDate, isCancelled, isPaid, isSupportingNote, paymentMethod, transactionId, type DeskBill, type Payment, type Snapshot, type Staff } from "./desk";
+import { needsHandover } from "./handover";
+import { balance, canApprove, collected, customerKey, reviewsRequests, indiaDate, isCancelled, isPaid, isSupportingNote, paymentMethod, transactionId, type DeskBill, type Payment, type Snapshot, type Staff } from "./desk";
 
 export type SettlementDetails = {
   insurer?: string; contactPerson?: string; contactNumber?: string; responsibleStaff?: string; responsibleStaffId?: string;
@@ -30,6 +31,15 @@ export function payerBalance(bill: Pick<DeskBill, "id" | "amount_paise" | "custo
   const share = insurance ? bill.customer_share_paise ?? bill.amount_paise : bill.amount_paise;
   return (payer === "customer" ? share : insurance ? bill.amount_paise - share : 0) - payerCollected(bill, payments, payer);
 }
+// Whose payment this person can record on this bill, the likelier one first. app_settle_bills decides the
+// same way. The cashier need not have accepted the request yet: that is only for the gate pass.
+export function recordablePayers(bill: DeskBill, payments: Payment[], actor: Staff): ("customer" | "insurer")[] {
+  const s = bill.settlement;
+  if (!bill.uploads?.confirmed_at || isCancelled(bill) || isSupportingNote(bill) || !arrangementApproved(s) || s?.revoked) return [];
+  const leader = reviewsRequests(actor) && canApprove(actor);
+  const allowed: ("customer" | "insurer")[] = actor.role === "cashier" ? ["customer", "insurer"] : actor.role === "accounts_head" && actor.branch_id && s ? ["insurer", "customer"] : leader && s?.kind === "credit" ? ["customer"] : [];
+  return allowed.filter(payer => (payerBalance(bill, payments, payer) ?? 0) > 0);
+}
 export function releaseCleared(bill: DeskBill, payments: Payment[]) {
   if (!bill.uploads?.confirmed_at || isCancelled(bill) || !cashierAccessible(bill)) return false;
   if (isSupportingNote(bill) || isPaid(bill, payments)) return true;
@@ -39,9 +49,9 @@ export function releaseCleared(bill: DeskBill, payments: Payment[]) {
 }
 export function settlementStatus(bill: DeskBill, payments: Payment[]) {
   if (bill.settlement && !arrangementApproved(bill.settlement)) return ({ draft: "Request draft", pending: "Awaiting TL approval", returned: "Returned by TL", revoked: "Approval revoked" } as Record<string, string>)[approvalState(bill.settlement)] || "Awaiting TL approval";
+  if (isPaid(bill, payments)) return "Paid in full";
   if (bill.settlement?.state === "approved" && !bill.settlement.acknowledged_at) return "TL approved · awaiting cashier";
   if (isSupportingNote(bill)) return "No collection required";
-  if (isPaid(bill, payments)) return "Paid in full";
   if (bill.settlement?.revoked) return "Approval revoked";
   if (bill.settlement?.kind === "credit") return releaseCleared(bill, payments) ? "Credit outstanding" : "Credit needs review";
   if (bill.settlement?.kind === "insurance") return payerBalance(bill, payments) === 0 ? "Insurer outstanding" : "Customer share due";
@@ -135,7 +145,7 @@ export function normalizeSettlementRequest(body: Record<string, unknown>): Settl
 
 export function demoSettlement(snapshot: Snapshot, actor: Staff, request: SettlementRequest): Snapshot {
   if (request.action === "arrange" || request.action === "update_settlement") throw new Error("Refresh the workspace: advisors prepare requests and the TL approves them");
-  if (!actor.active || actor.must_change_password || !["cashier", "super_admin"].includes(actor.role)) throw new Error("Cashier access required");
+  if (!actor.active || actor.must_change_password || !["cashier", "super_admin", "accounts_head", "team_leader", "bp_team_leader"].includes(actor.role)) throw new Error("Cashier access required");
   const previous = snapshot.audit.find(a => a.detail.requestId === request.requestId);
   if (previous) { if (previous.actor_id !== actor.id || JSON.stringify(previous.detail.request) !== JSON.stringify(request)) throw new Error("Collection reference already used"); return snapshot; }
   const next = structuredClone(snapshot), now = new Date().toISOString();
@@ -146,7 +156,7 @@ export function demoSettlement(snapshot: Snapshot, actor: Staff, request: Settle
     if (actor.role !== "super_admin") throw new Error("Admin correction required");
     for (const bill of bills) { bill.settlement!.revoked = true; bill.settlement!.state = "revoked"; bill.settlement!.revision = (bill.settlement!.revision || 0) + 1; }
   } else {
-    if (actor.role !== "cashier") throw new Error("Cashier role required");
+    if (actor.role === "super_admin") throw new Error("Cashier role required");
     bills = request.entries.map(e => { const b = next.bills.find(b => b.id === e.billId); if (!b) throw new Error("Bill not found"); return b; });
     if (bills.some(isCancelled)) throw new Error("This bill was cancelled. Collect on the bill that replaced it.");
     const allowed = sameCustomerBills(bills[0], next.bills);
@@ -154,11 +164,13 @@ export function demoSettlement(snapshot: Snapshot, actor: Staff, request: Settle
     for (const [index, bill] of bills.entries()) {
       const entry = request.entries[index];
       if (!arrangementApproved(bill.settlement)) throw new Error("TL approval required");
+      if (actor.role !== "cashier" && !recordablePayers(bill, next.payments, actor).includes(request.payer)) throw new Error("This payment cannot be recorded here");
       if (bill.group && bill.group.status !== "complete") throw new Error("Other departments still need to upload this customer's linked bills before payment can be collected");
       if (entry.amountPaise > payerBalance(bill, next.payments, request.payer)!) throw new Error("Collection exceeds the outstanding balance");
       if (next.bills.some(b => b.id !== bill.id && b.approval_status === "approved" && b.invoice_reference?.trim().toUpperCase() === bill.invoice_reference?.trim().toUpperCase())) throw new Error("This invoice has already been approved");
       bill.approval_status = "approved"; bill.approved_at ||= now; bill.approved_by ||= actor.id;
-      if (entry.amountPaise > 0) next.payments.push({ id: crypto.randomUUID(), bill_id: bill.id, amount_paise: entry.amountPaise, payer: request.payer, collection_id: request.requestId, method: entry.method, transaction_id: entry.transactionId, occurred_at: now, recorded_at: now, recorded_by: actor.id, source: "cashier", reversal_of: null, reason: null });
+      if (entry.amountPaise > 0) next.payments.push({ id: crypto.randomUUID(), bill_id: bill.id, amount_paise: entry.amountPaise, payer: request.payer, collection_id: request.requestId, method: entry.method, transaction_id: entry.transactionId, occurred_at: now, recorded_at: now, recorded_by: actor.id, source: "cashier", reversal_of: null, reason: null,
+        taken_by: actor.role === "cashier" ? "cashier" : actor.role === "accounts_head" ? "accounts" : "leader", handover_due: reviewsRequests(actor) && needsHandover(entry.method) });
       bill.status = isPaid(bill, next.payments) ? "paid" : "ready";
     }
     // An ordinary bill (no settlement) must still be fully settled within this one

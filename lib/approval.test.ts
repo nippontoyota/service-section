@@ -40,7 +40,7 @@ test('advisor request, TL correction and approval, cashier collection and follow
  act(tl,'add_followup',{followup:{contact:'Claims desk',note:'Called insurer',nextDate:'2099-01-01',promisedDate:'2099-01-03'}});
  assert.equal(data.bills[0].settlement!.followups!.length,1);
  assert.equal(payerBalance(data.bills[0],data.payments,'insurer'),1800000);
- assert.throws(()=>demoSettlement(data,tl,normalizeSettlementRequest({action:'collect_batch',requestId:crypto.randomUUID(),entries:[{billId:id,amountPaise:100,method:'Cash'}],payer:'insurer',details:{}})),/Cashier/);
+ assert.throws(()=>demoSettlement(data,tl,normalizeSettlementRequest({action:'collect_batch',requestId:crypto.randomUUID(),entries:[{billId:id,amountPaise:100,method:'Cash'}],payer:'insurer',details:{}})),/cannot be recorded here/);
  assert.equal(arrangementApproved({...data.bills[0].settlement!,revoked:true}),false);
 });
 

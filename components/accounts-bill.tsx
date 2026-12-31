@@ -5,13 +5,14 @@ import { billMoney, moneyMethod } from "@/lib/accounts";
 import { isBillGroupWaiting } from "@/lib/bill-group";
 import { billAmount, billType, isCancelled, isSupportingNote, money, paymentReferenceLabel, type DeskBill, type Snapshot } from "@/lib/desk";
 import { typedMethod } from "./accounts-pages";
+import { handoverNote } from "./handovers";
 
 const dateTime = (value: string) => new Date(value).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" });
 // The accounts head's bill window: the money first, everything about how the bill was read under
 // "More details". The approval form must stay a direct child of the window, or it does not print.
-export function AccountsBill({ bill, snapshot, state, others, pdfLoading, approval, insurerForm, replacement, timeline, person, onViewPdf, onOpenBill }: {
+export function AccountsBill({ bill, snapshot, state, others, pdfLoading, approval, paymentForm, replacement, timeline, person, onViewPdf, onOpenBill }: {
   bill: DeskBill; snapshot: Snapshot; state: { label: string; className: string }; others: DeskBill[]; pdfLoading: boolean;
-  approval: ReactNode; insurerForm: ReactNode; replacement: ReactNode; timeline: ReactNode;
+  approval: ReactNode; paymentForm: ReactNode; replacement: ReactNode; timeline: ReactNode;
   person: (id: string | null) => string; onViewPdf: () => void; onOpenBill: (id: string) => void;
 }) {
   const note = isSupportingNote(bill), figures = billMoney(bill, snapshot.payments), payments = snapshot.payments.filter(p => p.bill_id === bill.id && !p.is_archived);
@@ -24,9 +25,9 @@ export function AccountsBill({ bill, snapshot, state, others, pdfLoading, approv
       <dl className="sd-bill-money"><div><dt>Bill amount</dt><dd>{billAmount(bill)}</dd></div><div><dt>Received</dt><dd>{money(figures.received)}</dd></div><div className={figures.left ? "is-owed" : ""}><dt>Still owed</dt><dd>{figures.left === null ? "Amount not read" : money(figures.left)}</dd></div></dl>
       {figures.shares && <dl className="sd-bill-shares">{share("Customer’s share", figures.shares.customer)}{share("Insurer’s share", figures.shares.insurer)}</dl>}
       <h3>Payments</h3>
-      {payments.length ? payments.map(p => { const method = moneyMethod(p.method), label = paymentReferenceLabel(p.method) || "Reference"; return <div className="sd-payment" key={p.id}><div><strong>{method}{p.method !== method && <span className="sd-muted"> typed as “{typedMethod(p.method)}”</span>}{p.payer === "insurer" && " · Insurer"}{p.reversal_of && " · Reversal"}</strong>{p.transaction_id && <small>{label}: {p.transaction_id}</small>}<small>{dateTime(p.recorded_at)} · {person(p.recorded_by)}</small>{p.reason && <small>{p.reason}</small>}</div><span className="sd-money">{money(p.amount_paise)}</span></div>; }) : <p className="sd-muted">No payment recorded yet.</p>}
+      {payments.length ? payments.map(p => { const method = moneyMethod(p.method), label = paymentReferenceLabel(p.method) || "Reference"; return <div className="sd-payment" key={p.id}><div><strong>{method}{p.method !== method && <span className="sd-muted"> typed as “{typedMethod(p.method)}”</span>}{p.payer === "insurer" && " · Insurer"}{p.reversal_of && " · Reversal"}</strong>{p.transaction_id && <small>{label}: {p.transaction_id}</small>}<small>{dateTime(p.recorded_at)} · {person(p.recorded_by)}</small>{handoverNote(p, snapshot.payments, person) && <small>{handoverNote(p, snapshot.payments, person)}</small>}{p.reason && <small>{p.reason}</small>}</div><span className="sd-money">{money(p.amount_paise)}</span></div>; }) : <p className="sd-muted">No payment recorded yet.</p>}
     </>}
-    {insurerForm}
+    {paymentForm}
     {approval}
     {others.length > 1 && <section className="sd-related"><h3>This customer’s bills</h3>{others.map(b => <button key={b.id} aria-current={b.id === bill.id ? "true" : undefined} onClick={() => onOpenBill(b.id)}><span>{b.invoice_reference || "Invoice not read"}<small>{[b.invoice_date, b.vehicle_no_display, isCancelled(b) ? "Cancelled" : ""].filter(Boolean).join(" · ")}</small></span><strong>{billAmount(b)}</strong><ChevronRight size={15}/></button>)}</section>}
     <details className="sd-disclosure" key={"details:" + bill.id}><summary>More details</summary>

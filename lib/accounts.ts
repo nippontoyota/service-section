@@ -1,5 +1,6 @@
 import { arrangementApproved } from "./approval";
 import { balance, billType, indiaDate, isCancelled, isPaid, isSupportingNote, paymentMethods, type DeskBill, type Payment, type Snapshot } from "./desk";
+import { reachedCashier } from "./handover";
 import { periodDays, type Period } from "./head-office";
 import { payerBalance, submittedDay } from "./settlement";
 
@@ -48,11 +49,17 @@ export function chosenDays(choice: DayChoice, today: string): { from: string; to
   if (choice.kind === "day") return { from: choice.from, to: choice.from };
   return choice.kind === "range" ? { from: choice.from, to: choice.to } : periodDays(choice.kind, today);
 }
-// What the cashier took from customers on these days, whenever the bill was made, in the order it is entered in Tally.
+// What reached the cashier from customers on these days, whenever the bill was made, in the order it is entered in
+// Tally. A leader's cash is dated by the day the cashier confirmed having it.
 export function dayReceipts(snapshot: Snapshot, from: string, to = from) {
-  const lines = collectionLines(snapshot).filter(l => l.day >= from && l.day <= to && !l.insurer).map(l => ({ ...l, group: receiptGroup(l.payment.method) })).reverse();
+  const lines = collectionLines(snapshot).flatMap(l => { const at = l.insurer ? null : reachedCashier(l.payment); return at ? [{ ...l, at, day: indiaDate(at), group: receiptGroup(l.payment.method) }] : []; })
+    .filter(l => l.day >= from && l.day <= to).reverse().sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   return receiptGroups.map(group => { const rows = lines.filter(l => l.group === group); return { group, rows, total: linesTotal(rows) }; });
 }
+// Customers' money that accounts recorded on these days. It never passes through the cashier.
+export const takenByAccounts = (snapshot: Snapshot, from: string, to = from) => collectionLines(snapshot).filter(l => l.day >= from && l.day <= to && !l.insurer && l.payment.taken_by === "accounts");
+// Insurers' money recorded on these days. It goes to the bank, so it is never in the cashier's receipts.
+export const fromInsurers = (snapshot: Snapshot, from: string, to = from) => collectionLines(snapshot).filter(l => l.day >= from && l.day <= to && l.insurer);
 // One line for each day that has receipts, so a range can still be matched with Tally day by day.
 export function receiptsByDay(groups: ReturnType<typeof dayReceipts>) {
   const days = new Map<string, Record<ReceiptGroup, number>>();

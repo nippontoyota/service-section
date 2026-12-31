@@ -61,6 +61,11 @@ export async function POST(request: Request) {
       const { error } = await service.rpc("app_settle_bills", { staff: user.id, request_id: payload.requestId, payload });
       if (error) throw new Error(error.code === "PGRST202" ? "Apply the settlements database migration before recording this collection." : error.message);
       if (payload.action === "collect_batch") after(() => notifyPaid(service, [...new Set(payload.entries!.filter(e => e.amountPaise > 0).map(e => e.billId))]));
+    } else if (body.action === "confirm_handover") {
+      if (profile.role !== "cashier") throw new Error("Only the cashier can confirm money handed over");
+      if (!Array.isArray(body.targets) || !body.targets.length || body.targets.length > 200 || body.targets.some((id: unknown) => typeof id !== "string" || !/^[0-9a-f-]{36}$/i.test(id))) throw new Error("Choose the money you received");
+      const { error } = await service.rpc("app_confirm_handover", { staff: user.id, targets: body.targets });
+      if (error) throw new Error(error.code === "PGRST202" ? "Handing over money requires the latest database migration. Ask your administrator to apply it." : error.message);
     } else if (["approve", "collect", "reverse"].includes(body.action)) {
       const method = body.action === "collect" ? paymentMethod(body.method, body.otherMethod) : "";
       const reference = body.action === "collect" ? transactionId(body.transactionId, method) : null;

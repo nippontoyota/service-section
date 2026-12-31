@@ -47,7 +47,9 @@ export type DeskBill = {
   extraction_issues: string[]; amount_evidence: string; payment_evidence: PaymentEvidence[];
   uploads?: { original_filename: string; confirmed_at: string | null; file_hash?: string };
 };
-export type Payment = { payer?: "customer" | "insurer"; collection_id?: string | null; id: string; bill_id: string; amount_paise: number; method: string; transaction_id?: string | null; occurred_at: string; recorded_at: string; recorded_by: string | null; source: string; reversal_of: string | null; reason: string | null; is_archived?: boolean };
+export type Payment = { payer?: "customer" | "insurer"; collection_id?: string | null; id: string; bill_id: string; amount_paise: number; method: string; transaction_id?: string | null; occurred_at: string; recorded_at: string; recorded_by: string | null; source: string; reversal_of: string | null; reason: string | null; is_archived?: boolean;
+  // Cash or a cheque a leader takes is due to the cashier, who confirms having it.
+  taken_by?: "cashier" | "accounts" | "leader"; handover_due?: boolean; handed_over_at?: string | null; handed_over_to?: string | null };
 export type Audit = { id: string; bill_id: string | null; actor_id: string | null; action: string; created_at: string; detail: Record<string, unknown> };
 export type DraftUpload = { id: string; original_filename: string; status: string; processing_error: string | null; bills: DeskBill[] };
 export type Snapshot = { drafts?: DraftUpload[]; bills: DeskBill[]; payments: Payment[]; staff: Staff[]; audit: Audit[]; branches?: Branch[]; as_of: string; schema_version?: number;

@@ -3,7 +3,7 @@ import { useRef, useState } from 'react';
 import { balance, canApprove, collected, customerKey, indiaDate, isCancelled, isUploaderRole, money, reviewsRequests, type DeskBill, type Snapshot, type Staff } from '@/lib/desk';
 import { approvalState, arrangementApproved, byReceipt, creditByPerson, type CreditPerson, groupCreditCases, responsibleId, settlementFullyPaid, type ApprovalEntry } from '@/lib/approval';
 import { employeeKey, employeeProblem, findDemoEmployee, looksLikeLogin, type Employee } from '@/lib/employees';
-import { payerBalance, rupees, vehicleKey, type SettlementDetails } from '@/lib/settlement';
+import { payerBalance, recordablePayers, rupees, vehicleKey, type SettlementDetails } from '@/lib/settlement';
 
 type Submit = (body: { action: string; [key: string]: unknown }) => Promise<boolean | undefined>;
 const dateTime = (value: string) => new Date(value).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' });
@@ -204,7 +204,7 @@ export function CreditPeople({ people, chosen, note, onChoose }: { people: Credi
   </section>;
 }
 
-export function TeamLeaderWorkspace({ snapshot, onSelect, onViewBill }: { snapshot: Snapshot; onSelect: (id: string) => void; onViewBill: (bill: DeskBill) => void }) {
+export function TeamLeaderWorkspace({ snapshot, actor, onSelect, onPay, onViewBill }: { snapshot: Snapshot; actor: Staff; onSelect: (id: string) => void; onPay: (id: string) => void; onViewBill: (bill: DeskBill) => void }) {
   const [tab, setTab] = useState('pending'), [kind, setKind] = useState(''), [advisor, setAdvisor] = useState(''), [query, setQuery] = useState(''), [due, setDue] = useState('');
   // The employee ID being filtered on; '' is credit with no ID recorded, null is everyone.
   const [person, setPerson] = useState<string | null>(null);
@@ -226,7 +226,8 @@ export function TeamLeaderWorkspace({ snapshot, onSelect, onViewBill }: { snapsh
   const number = (value: number) => String(value).padStart(5, '0');
   const dueDate = (b: DeskBill, label = 'Due') => { const date = b.settlement!.details.dueDate; return <small>{label} {date || 'not set'}{isIn(b, 'overdue') && <span className="sd-overdue">Overdue</span>}</small>; };
   const followUp = (b: DeskBill) => { const next = b.settlement!.followups?.at(-1)?.nextDate; return next && <small>Follow-up {next}</small>; };
-  const buttons = (b: DeskBill) => <div className="sd-actions"><button onClick={() => onViewBill(b)}>View bill</button><button className="sd-secondary" onClick={() => onSelect(b.id)}>Open</button></div>;
+  const payable = (b: DeskBill) => billsFor(b).find(x => recordablePayers(x, snapshot.payments, actor).length);
+  const buttons = (b: DeskBill) => <div className="sd-actions">{payable(b) && <button className="sd-secondary" onClick={() => onPay(payable(b)!.id)}>Mark as paid</button>}<button onClick={() => onViewBill(b)}>View bill</button><button className="sd-secondary" onClick={() => onSelect(b.id)}>Open</button></div>;
   const heading = (b: DeskBill) => { const s = b.settlement!; return <><button className="sd-invoice" onClick={() => onSelect(b.id)}>{s.kind === 'credit' ? 'Credit' : 'Insurance'} · {number(s.number)}</button>{s.receipt_number ? <small>Receipt {number(s.receipt_number)}</small> : isIn(b, 'settled') && <small><span className="sd-overdue sd-no-receipt">No receipt yet</span></small>}</>; };
   // What else this customer has open, so a card never looks like the whole amount when it is not.
   const notShown = (shown: DeskBill[]) => {

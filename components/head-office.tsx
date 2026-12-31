@@ -230,7 +230,7 @@ function BillWindow({ id, profile, onOpen, onClose }: { id: string; profile: Sta
     {bill && data && <><div className="sd-detail-heading"><h2>{bill.customer_name || "Customer not read"}</h2><p>{[data.branches?.find(b => b.id === data.staff.find(p => p.id === bill.uploaded_by)?.branch_id)?.name, bill.vehicle_no_display, "Submitted " + longDate(submittedDay(bill))].filter(Boolean).join(" · ")}</p></div>
       {shown && !shown.url && !shown.error && <p role="status">Loading PDF…</p>}<Problem text={shown?.error} retry={() => void openPdf()}/>
       {shown?.url && <div className="sd-pdf"><a href={shown.url} target="_blank" rel="noreferrer">Open original PDF in a new tab to print ↗</a><iframe title="Original bill PDF" src={shown.url}/></div>}
-      <AccountsBill bill={bill} snapshot={data} state={accountsStateIn(bill, data)} others={data.bills} pdfLoading={Boolean(shown && !shown.url && !shown.error)} person={person} onViewPdf={() => void openPdf()} onOpenBill={onOpen} insurerForm={null}
+      <AccountsBill bill={bill} snapshot={data} state={accountsStateIn(bill, data)} others={data.bills} pdfLoading={Boolean(shown && !shown.url && !shown.error)} person={person} onViewPdf={() => void openPdf()} onOpenBill={onOpen} paymentForm={null}
         timeline={<BillTimeline bill={bill} snapshot={data} person={person}/>} replacement={<ReplacementNotice bill={bill} snapshot={data} onSelect={onOpen}/>}
         approval={!isSupportingNote(bill) && bill.settlement ? <ApprovalPanel key={bill.id} bill={bill} snapshot={data} actor={profile} busy={false} onSubmit={noChange} onViewBill={b => onOpen(b.id)}/> : null}/></>}
   </DeskDialog>;

@@ -840,3 +840,13 @@
 .sd-app .sd-lines strong{font-size:14px;font-variant-numeric:tabular-nums}
 .sd-app .sd-lines small{font-size:13px}
 @media(max-width:640px){.sd-app .sd-home-pair>.sd-panel{padding:16px}.sd-day dl{grid-template-columns:1fr 1fr}.sd-day dl>div:first-child{grid-column:1/-1}}
+
+/* Money a leader took, until the cashier confirms having it. */
+.sd-panel.sd-handovers{margin-bottom:20px;padding:0 0 6px;border-left:4px solid #c98a1b}
+.sd-handovers .sd-section-heading{align-items:flex-start;padding-bottom:8px}.sd-handovers .sd-section-heading h2{margin:0 0 4px}.sd-handovers .sd-section-heading p{margin:0;font-size:13px}.sd-handovers .sd-section-heading>strong{font-size:20px;white-space:nowrap}
+.sd-handover{padding:0 23px 14px}.sd-handover-by{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;padding:10px 0;font-size:14px}.sd-handover-by button{margin-left:auto}
+.sd-handover ul{list-style:none;margin:0;padding:0}
+.sd-handover li{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;align-items:center;gap:12px;padding:12px 0;border-top:1px solid var(--sd-line)}
+.sd-handover li small{display:block;color:var(--sd-muted);font-size:13px}
+.sd-payers button[aria-pressed=true]{background:#28613c;border-color:#28613c;color:#fff}
+@media(max-width:640px){.sd-handovers .sd-section-heading{padding:16px 14px 8px}.sd-handover{padding:0 14px 12px}.sd-handover li{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.sd-handover li>button{grid-column:1/-1;justify-self:stretch}.sd-handover li>div:nth-child(2){text-align:right}}
