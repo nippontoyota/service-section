@@ -674,4 +674,24 @@ await check_("advisors are told about their own bills, and can remind another de
   await db.query("select app_bill_group_release($1,$2,'No more')", [staff.sa, gid]); assert.deepEqual(await asked("bp"), []); await assert.rejects(remind("sa"), /Nothing is missing/);
   for (const role of ["anon", "authenticated"]) assert.equal((await one("select bool_or(has_function_privilege($1,oid,'execute')) p from pg_proc where proname in ('car_vin','push_phones','app_push_decision','app_push_paid','app_push_left','app_remind_group','group_missing','desk_asked')", [role])).p, false);
 });
+await check_("an advisor finds a vehicle's past bills and unpaid credit, in their own branch only", async () => {
+  await db.query("update profiles set active=true where id=any($1)", [[staff.sa, staff.acc1, staff.accB, staff.bp, staff.cs, staff.tl, staff.cashier]]);
+  const look = async (who, plate) => (await one("select app_vehicle_history($1,$2) r", [staff[who], plate])).r, refs = list => list.map(l => l.id).sort(), ids = (...bills) => bills.map(b => b.id).sort();
+  const plate = "KL09HH1234", vin = "MBJTESTCAR9100001", a = await submit("sa", { vehicle: "KL-09 HH 1234", vin, customer: "HIST1", amount: 1000 }), b = await submit("acc1", { vehicle: "", vin, customer: null, amount: 2000 });
+  const far = await submit("accB", { vehicle: plate, vin, customer: "HIST1", amount: 3000 }), dead = await submit("sa", { vehicle: plate, vin, customer: "HIST1", amount: 4000 }); await draft("sa", { vehicle: plate, vin, customer: "HIST1", amount: 5000 });
+  await db.query("update bills set cancelled_at=now(), cancelled_by=$2, cancellation_reason='x' where id=$1", [dead.id, staff.tl]); await collect([a]);
+  // The same customer owes approved credit on another car; a second request there is not approved.
+  const approve = async c => { await credit([c]); await step("sa", "submit_request", c); await step("tl", "approve_request", c, { kind: "credit", details: { ...details, responsibleStaffId: staff.sa }, entries: [{ billId: c.id, creditPaise: c.amount }] }); };
+  const owed = await submit("sa", { vehicle: "KL09HH9999", customer: "HIST1", amount: 6000 }), asked = await submit("sa", { vehicle: "KL09HH9999", customer: "HIST1", amount: 7000 }); await approve(owed); await credit([asked]);
+  for (const who of ["sa", "bp", "cs"]) { const h = await look(who, "kl 09 hh 1234"); assert.deepEqual([h.plate, h.total, refs(h.bills), refs(h.credit)], [plate, 2, ids(a, b), ids(owed)], who); }
+  const h = await look("sa", plate), mine = h.bills.find(l => l.id === a.id), theirs = h.bills.find(l => l.id === b.id);
+  assert.deepEqual([mine.mine, mine.left_paise, mine.role], [true, 0, "service_advisor"]); assert.deepEqual([theirs.mine, theirs.left_paise, theirs.role, theirs.kind], [false, 2000, "accessories", null]); assert.deepEqual([h.credit[0].left_paise, h.credit[0].approved, h.credit[0].kind], [6000, true, "credit"]);
+  assert.ok(!new RegExp(details.contactNumber + "|contact|uploaded_by|full_name|phone", "i").test(JSON.stringify(h)), "no phone numbers or colleagues' names");
+  assert.deepEqual(refs((await look("accB", plate)).bills), ids(far)); assert.deepEqual((await look("accB", plate)).credit, []);
+  assert.deepEqual([(await look("sa", "KL09HH0000")).total, (await look("sa", "KL09HH0000")).credit], [0, []]);
+  for (const part of ["", "KL09", "12345", "MV01 GSJ26"]) await assert.rejects(look("sa", part), /full number plate/); for (const who of ["cashier", "tl"]) await assert.rejects(look(who, plate), /Advisor role required/);
+  // Once the credit is paid it is no longer owed.
+  await collect([owed]); assert.deepEqual((await look("sa", plate)).credit, []);
+  for (const role of ["anon", "authenticated"]) assert.equal((await one("select bool_or(has_function_privilege($1,oid,'execute')) p from pg_proc where proname in ('app_vehicle_history','history_lines')", [role])).p, false);
+});
 console.log(passed + " passed" + (process.exitCode ? ", with failures" : "")); process.exit();

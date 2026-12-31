@@ -49,6 +49,13 @@ export async function POST(request: Request) {
       const { data, error } = await service.rpc("app_find_employee", { staff: user.id, employee_id: body.employeeId });
       if (error) throw new Error("The employee list could not be checked");
       return json({ employee: data ?? null });
+    } else if (body.action === "vehicle_history") {
+      // Sent in the body, not the address, so number plates stay out of the server's logs.
+      if (!isUploaderRole(profile.role)) throw new Error("Advisor role required");
+      if (typeof body.plate !== "string" || body.plate.length > 20) throw new Error("Type the full number plate");
+      const { data, error } = await service.rpc("app_vehicle_history", { staff: user.id, plate: body.plate });
+      if (error) throw new Error(error.code === "22023" ? error.message : "Could not look this up. Please retry.");
+      return json(data);
     } else if (["collect_batch", "arrange", "update_settlement", "revoke_settlement"].includes(body.action)) {
       const payload = normalizeSettlementRequest(body);
       const { error } = await service.rpc("app_settle_bills", { staff: user.id, request_id: payload.requestId, payload });

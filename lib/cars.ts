@@ -1,6 +1,6 @@
-import { isCancelled, isPaid, isSupportingNote, money, submissionProblem, type DeskBill, type Payment, type Snapshot, type Staff } from "./desk";
+import { balance, isCancelled, isPaid, isSupportingNote, money, submissionProblem, type DeskBill, type Payment, type Snapshot, type Staff } from "./desk";
 import { isBillGroupWaiting, type BillGroup } from "./bill-group";
-import { payerBalance, plateKey, releaseCleared, vehicleKey } from "./settlement";
+import { payerBalance, plateKey, releaseCleared, submittedDay, vehicleKey } from "./settlement";
 import { arrangementApproved, approvalState } from "./approval";
 
 const day = 86400000;
@@ -116,6 +116,14 @@ export function advisorCars(cars: Car[], payments: Payment[], me: Pick<Staff, "i
     : me.role === "accessories" && a.stage === "open" ? a.at - b.at : b.at - a.at);
 }
 export const carMatches = (car: Car, query: string) => { const q = query.trim().toLowerCase(); return !q || car.bills.some(b => [b.token_number, b.customer_name, b.customer_reference, b.vehicle_no_display, b.vin, b.invoice_reference, b.job_card_reference].some(v => v?.toLowerCase().includes(q))); };
+// One person's own bills submitted today. "Unpaid" is what the customer still has to pay the cashier, as on the
+// car cards; approved credit and the insurer's share are counted apart.
+export function myDay(bills: DeskBill[], payments: Payment[], me: Pick<Staff, "id">, today: string) {
+  const mine = bills.filter(b => b.uploaded_by === me.id && !isCancelled(b) && submittedDay(b)), sent = mine.filter(b => submittedDay(b) === today);
+  const owing = (list: DeskBill[]) => list.filter(b => !isSupportingNote(b) && !releaseCleared(b, payments)), sum = (list: DeskBill[], of: (b: DeskBill) => number | null) => list.reduce((total, b) => total + Math.max(0, of(b) ?? 0), 0);
+  const due = (b: DeskBill) => payerBalance(b, payments), earlier = owing(mine.filter(b => submittedDay(b) < today));
+  return { bills: sent.sort((a, b) => billTime(b) - billTime(a)), billed: sum(sent, b => b.amount_paise), unpaid: sum(owing(sent), due), onCredit: sum(sent.filter(b => releaseCleared(b, payments)), b => balance(b, payments)), earlier: { count: earlier.length, unpaid: sum(earlier, due) } };
+}
 // The open group a new bill will join by itself, so the advisor need not say what the others are.
 export function waitingGroupFor(bill: DeskBill, bills: DeskBill[]) {
   const vin = carVin(bill.vin), plate = vehicleKey(bill.vehicle_no_display), customer = bill.customer_id || "";

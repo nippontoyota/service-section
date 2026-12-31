@@ -4,12 +4,15 @@ import { Check, Search, Upload, X } from "lucide-react";
 import { accountTypeLabels, billAmount, isCancelled, isUploaderRole, money, type DeskBill, type Role, type Snapshot, type Staff } from "@/lib/desk";
 import { advisorCars, advisorNeeds, carFilterLabels, carMatches, groupCars, plural, type CarCard, type CarFilter, type CarStep, type Need } from "@/lib/cars";
 import { payerBalance } from "@/lib/settlement";
+import type { VehicleHistory } from "@/lib/vehicle-history";
+import { CustomerHistory, MyDay } from "./advisor-panels";
 import { billStateIn, dateTime } from "./desk-parts";
 
 type Props = {
   snapshot: Snapshot; me: Staff; busy: boolean; loadingOlder: boolean; drafts: number; query: string; setQuery: (value: string) => void;
   onFiles: (files: File[]) => void; onUpload: () => void; onOpen: (id: string) => void; onFix: (bill: DeskBill) => void;
   onRemind: (group: string) => void; onRelease: (group: string) => void;
+  onLookup?: (plate: string) => Promise<VehicleHistory>;
 };
 const departments: Record<string, string> = accountTypeLabels;
 const page = 20, fewNeeds = 5;
@@ -38,6 +41,11 @@ export function AdvisorHome(props: Props) {
         {(allNeeds ? needs : needs.slice(0, fewNeeds)).map(n => <NeedRow key={n.kind + n.id} need={n} now={now} {...props}/>)}</ul>
       {needs.length > fewNeeds && <button className="sd-plain" onClick={() => setAllNeeds(v => !v)}>{allNeeds ? "Show fewer" : `Show all ${needs.length}`}</button>}
     </section>
+
+    <div className="sd-home-pair">
+      <MyDay snapshot={snapshot} me={me} onOpen={props.onOpen}/>
+      {props.onLookup && <CustomerHistory onLookup={props.onLookup} canOpen={id => snapshot.bills.some(b => b.id === id)} onOpen={props.onOpen}/>}
+    </div>
 
     <section aria-label="Your cars" className="sd-cars">
       <div className="sd-cars-head"><h2>Your {me.role === "counter_sale" ? "sales" : "cars"}</h2><label className="sd-search"><Search size={18}/><input aria-label="Search your cars" placeholder="Token, name, vehicle, VIN or invoice" value={query} onChange={e => { setQuery(e.target.value); setShown(page); }}/>{query && <button className="sd-plain" aria-label="Clear search" onClick={() => setQuery("")}><X size={16}/></button>}</label></div>

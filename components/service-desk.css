@@ -810,3 +810,33 @@
 .sd-car li>button strong{font-variant-numeric:tabular-nums}
 .sd-app .sd-joins{margin:10px 0;padding:12px;border-radius:8px;background:#eaf4ed;color:#1f5232;font-size:14px}
 @media(max-width:640px){.sd-app .sd-home-upload,.sd-app .sd-needs{padding:16px}.sd-needs li{align-items:stretch;flex-direction:column;gap:10px}.sd-needs li .sd-actions button{flex:1}.sd-cars-head .sd-search{flex:1 1 100%;max-width:none}.sd-cars .sd-tl-tabs button{flex:1 1 40%;justify-content:space-between}}
+
+/* Advisor home: My day and Customer history */
+.sd-home-pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr));gap:22px;align-items:start}
+.sd-home-pair>.sd-panel{margin:0;min-width:0}
+.sd-day h2{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
+.sd-app .sd-day h2 small{font-size:13px;font-weight:400;letter-spacing:0}
+.sd-day dl{display:grid;grid-template-columns:auto 1fr 1fr;gap:18px;margin:16px 0 0}
+.sd-day dt{font-size:13px;color:var(--sd-muted)}
+.sd-day dd{margin:4px 0 0;font-size:20px;font-weight:650;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.sd-app :is(.sd-day,.sd-history) p{margin:12px 0 0;font-size:14px}
+.sd-day details{margin-top:12px}
+.sd-day summary{min-height:44px;display:flex;align-items:center;font-size:14px;font-weight:600;cursor:pointer}
+.sd-day summary::before{content:"+";width:18px;font-size:18px}
+.sd-day details[open] summary::before{content:"\2212"}
+.sd-history form{display:flex;gap:10px;margin-top:16px}
+.sd-app .sd-history form>button{flex:none;white-space:nowrap}
+.sd-history .sd-search{flex:1 1 auto;max-width:none;width:auto;min-height:44px}
+.sd-app .sd-history .sd-search input{font-size:16px;text-transform:uppercase}
+.sd-app .sd-history .sd-search input::placeholder{text-transform:none;font-size:14px}
+.sd-history h3{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 10px;margin:16px 0 0;font-size:18px}
+.sd-app .sd-history h3 small{font-size:14px;font-weight:400}
+.sd-history h4{margin:18px 0 6px;font-size:14px}
+.sd-history-error,.sd-history-owed strong{color:var(--sd-accent-ink)}
+.sd-lines{list-style:none;margin:0;padding:0;max-height:420px;overflow-y:auto}
+.sd-app .sd-lines li>*{display:flex;width:100%;min-height:44px;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border:0;border-top:1px solid var(--sd-line);border-radius:0;background:none;color:inherit;text-align:left;font-weight:400}
+.sd-lines li>*>span{display:flex;flex-direction:column;gap:3px;min-width:0;overflow-wrap:anywhere}
+.sd-lines li>*>span:last-child{text-align:right;flex:none;max-width:52%}
+.sd-app .sd-lines strong{font-size:14px;font-variant-numeric:tabular-nums}
+.sd-app .sd-lines small{font-size:13px}
+@media(max-width:640px){.sd-app .sd-home-pair>.sd-panel{padding:16px}.sd-day dl{grid-template-columns:1fr 1fr}.sd-day dl>div:first-child{grid-column:1/-1}}

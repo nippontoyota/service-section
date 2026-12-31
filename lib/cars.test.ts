@@ -4,7 +4,7 @@ import { fixtureSnapshot } from "./test-fixtures";
 import type { DeskBill, Payment } from "./desk";
 import type { BillGroup } from "./bill-group";
 import type { Settlement } from "./settlement";
-import { advisorCars, advisorNeeds, carMatches, carProgress, carVin, groupCars, groupMissing, waitingGroupFor } from "./cars";
+import { advisorCars, advisorNeeds, carMatches, carProgress, carVin, groupCars, groupMissing, myDay, waitingGroupFor } from "./cars";
 
 const now = Date.parse("2026-12-31T06:00:00Z"), day = 86400000, ago = (days: number) => new Date(now - days * day).toISOString();
 const base = fixtureSnapshot().bills[0], vin = (n: number) => "MBJTESTCAR" + (1000000 + n);
@@ -66,4 +66,13 @@ test("a bill for a car that is waited for needs no question", () => {
   const waiting = bill({ vin: vin(1), customer_id: "a", group: group({ customer_id: "a", vehicle: "KL01A1" }) }), all = [waiting];
   assert.equal(waitingGroupFor(bill({ vin: vin(1), customer_id: "b" }), all)?.id, "g1"); assert.equal(waitingGroupFor(bill({ customer_id: "a", vehicle_no_display: "KL01 A1" }), all)?.id, "g1");
   assert.equal(waitingGroupFor(bill({ vin: vin(2) }), all), null); assert.equal(waitingGroupFor(bill({ vin: vin(1) }), [{ ...waiting, group: group({ status: "complete" }) }]), null);
+});
+test("my day counts this person's own bills, and keeps credit apart from what is unpaid", () => {
+  const today = "2026-12-31", paid = bill({ amount_paise: 1000 }), part = bill({ amount_paise: 5000 }), credit = bill({ amount_paise: 7000, approval_status: "approved", credit_limit_paise: 7000, settlement: settled("approved", { acknowledged_at: ago(0) }) }), asked = bill({ amount_paise: 300, settlement: settled("pending") });
+  const insured = bill({ amount_paise: 9000, customer_share_paise: 2000, approval_status: "approved", settlement: settled("approved", { kind: "insurance", acknowledged_at: ago(0) }) }), note = bill({ amount_paise: null, amount_evidence: "No monetary total stated; AMC", bill_type: "AMC", field_confidence: { document: { kind: "amc_note", billType: "AMC", billedTo: "", typeEvidence: "" } } });
+  const old = bill({ amount_paise: 400, days: 3 }), oldPaid = bill({ amount_paise: 800, days: 3 }), gone = bill({ cancelled_at: ago(0) }), draft = bill({ uploads: { original_filename: "t.pdf", confirmed_at: null } }), other = bill({ uploaded_by: "acc" });
+  const partly = { ...pay(part, 2000) }; part.approval_status = "pending"; const payments = [pay(paid), partly, pay(oldPaid)];
+  const d = myDay([paid, part, credit, asked, insured, note, old, oldPaid, gone, draft, other], payments, { id: "sa" }, today);
+  assert.equal(d.bills.length, 6); assert.equal(d.billed, 1000 + 5000 + 7000 + 300 + 9000); assert.equal(d.unpaid, 3000 + 300 + 2000); assert.equal(d.onCredit, 7000); assert.equal(myDay([bill({ amount_paise: 50, settlement: settled("approved"), approval_status: "approved", credit_limit_paise: 50 })], [], { id: "sa" }, today).unpaid, 50, "until the cashier accepts it"); assert.deepEqual(d.earlier, { count: 1, unpaid: 400 });
+  assert.deepEqual(myDay([other], [], { id: "sa" }, today), { bills: [], billed: 0, unpaid: 0, onCredit: 0, earlier: { count: 0, unpaid: 0 } });
 });
