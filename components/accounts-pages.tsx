@@ -1,7 +1,7 @@
 "use client";
 import { useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight, Download, Search } from "lucide-react";
-import { accountsBills, billKind, billKindNames, collectionLines, findPayments, linesInView, linesTotal, unpaidCredit, type BillKind, type BillView, type CollectionLine, type CollectionView } from "@/lib/accounts";
+import { accountsBills, billKind, billKindNames, collectionLines, dayReceipts, findPayments, linesInView, linesTotal, unpaidCredit, type BillKind, type BillView, type CollectionLine, type CollectionView, type ReceiptGroup } from "@/lib/accounts";
 import { creditByPerson, responsibleId } from "@/lib/approval";
 import { billAmount, billType, indiaDate, isCancelled, isSupportingNote, isUploaderRole, money, paymentMethods, type DeskBill, type Snapshot, type Staff } from "@/lib/desk";
 import { submittedDay } from "@/lib/settlement";
@@ -61,6 +61,34 @@ export function DailyCollections({ snapshot, actor, onSelect }: PageProps) {
         <td className="sd-money">{money(p.amount_paise)}</td>
       </tr>)}</tbody></table> : <div className="sd-empty">{searching ? <><h3>No payment found.</h3><p>Nothing recorded on any day matches “{query.trim()}”.</p></> : <><h3>No payments recorded on this day.</h3><p>{day === today ? "Payments appear here as the cashier records them. Use Refresh to check again." : "Use the arrows or the calendar to choose another day."}</p></>}</div>}
       <footer className="sd-ledger-footer"><span>{plural(lines.length, "payment")}{!view && !searching && insurers.length > 0 && " · " + money(linesTotal(customers)) + " from customers, " + money(linesTotal(insurers)) + " from insurers"}</span><strong>{money(linesTotal(lines))}</strong></footer>
+    </section>
+  </section>;
+}
+
+// The cashier's day in the heads Tally uses.
+export function CashierReceipts({ snapshot, actor, onSelect }: PageProps) {
+  const today = indiaDate(), [picked, setPicked] = useState(""), [only, setOnly] = useState<ReceiptGroup | null>(null), day = picked || today;
+  const groups = useMemo(() => dayReceipts(snapshot, day), [snapshot, day]), everything = groups.flatMap(g => g.rows), total = linesTotal(everything);
+  const rows = groups.flatMap(g => !only || g.group === only ? g.rows : []), shown = groups.filter(g => g.rows.length || ["Cash", "FT", "Card"].includes(g.group));
+  const person = (id: string | null) => snapshot.staff.find(p => p.id === id)?.full_name ?? "Staff member", branch = snapshot.branches?.find(b => b.id === actor.branch_id);
+  const go = (to: string) => { setPicked(to >= today ? "" : to); setOnly(null); }, unplaced = groups.find(g => g.group === "Other")!;
+  const save = () => download(`Daily receipts ${branch?.code ?? ""} ${day}`, { name: "Receipts " + day,
+    intro: [["Daily receipt report"], [branch ? `${branch.name} (${branch.code})` : "", { date: day }], [], ["Received by", "Receipts", "Amount (Rs)"], ...shown.map(g => [g.group, { number: g.rows.length }, { paise: g.total }]), ["Total", { number: everything.length }, { paise: total }], []],
+    columns: [["Received by", 28], ["Time", 13], ["Amount (Rs)", 16], ["Invoice", 18], ["Customer", 30], ["Vehicle", 16], ["Token", 14], ["Method", 26], ["Reference number", 26], ["Recorded by", 24]].map(([title, width]) => ({ title: String(title), width: Number(width) })),
+    rows: groups.flatMap(g => g.rows.map(({ payment: p, bill: b }) => [g.group, time(p.recorded_at), { paise: p.amount_paise }, b.invoice_reference, b.customer_name, b.vehicle_no_display, b.token_number ?? null, typedMethod(p.method) + (p.reversal_of ? " (reversal)" : ""), p.transaction_id?.trim() || null, person(p.recorded_by)])),
+    total: ["Total", null, { paise: total }, null, null, null, null, null, null, null] });
+  return <section className="sd-accounts" aria-label="Receipts">
+    <div className="sd-day-picker"><button aria-label="Previous day" onClick={() => go(shiftDay(day, -1))}><ChevronLeft size={18}/></button><input aria-label="Money received on" type="date" max={today} value={day} onChange={e => go(e.target.value || today)}/><button aria-label="Next day" disabled={day >= today} onClick={() => go(shiftDay(day, 1))}><ChevronRight size={18}/></button>{day !== today && <button className="sd-plain" onClick={() => go(today)}>Today</button>}</div>
+    <div className="sd-day-money" aria-live="polite"><button className="sd-day-total" aria-pressed={!only} onClick={() => setOnly(null)}><span>Total received</span><strong>{money(total)}</strong><small>{plural(everything.length, "receipt")}</small></button>
+      <div className="sd-day-methods" role="group" aria-label="Show one kind of receipt">{shown.map(g => <button key={g.group} className="sd-day-method" aria-pressed={only === g.group} onClick={() => setOnly(only === g.group ? null : g.group)}><span>{g.group}</span><strong>{money(g.total)}</strong><small>{plural(g.rows.length, "receipt")}</small></button>)}</div></div>
+    <p className="sd-muted sd-receipt-note">FT covers GPay, QR, UPI and bank transfers.{unplaced.rows.length > 0 && " Check the receipts under Other: what was typed does not say how the money came."}</p>
+    <section className="sd-panel sd-ledger"><div className="sd-section-heading"><div><span className="sd-eyebrow">{longDate(day)}</span><h2>{only ?? "All receipts"}</h2></div><div className="sd-actions"><button className="sd-secondary" disabled={!everything.length} onClick={save}><Download size={16}/>Download Excel</button></div></div>
+      {rows.length > 0 ? <table className="sd-money-table"><thead><tr><th>Bill</th><th>Received by</th><th>Recorded</th><th>Amount</th></tr></thead><tbody>{rows.map(({ payment: p, bill: b, group }) => <tr key={p.id}>
+        <td><button className="sd-invoice" onClick={() => onSelect(b.id)}>{b.invoice_reference || "Open bill"}</button><small>{[b.customer_name, b.vehicle_no_display].filter(Boolean).join(" · ")}</small></td>
+        <td><strong>{group}</strong>{typedMethod(p.method) !== group && <> <span className="sd-muted">{typedMethod(p.method)}</span></>}{p.transaction_id?.trim() && <small>Ref {p.transaction_id.trim()}</small>}{p.reversal_of && <small>Reversal{p.reason ? ": " + p.reason : ""}</small>}</td>
+        <td>{time(p.recorded_at)}<small>{person(p.recorded_by)}</small></td><td className="sd-money">{money(p.amount_paise)}</td></tr>)}</tbody></table>
+        : <div className="sd-empty"><h3>No receipts on this day.</h3><p>{day === today ? "They appear here as payments are recorded." : "Use the arrows or the calendar to choose another day."}</p></div>}
+      <footer className="sd-ledger-footer"><span>{plural(rows.length, "receipt")}</span><strong>{money(linesTotal(rows))}</strong></footer>
     </section>
   </section>;
 }

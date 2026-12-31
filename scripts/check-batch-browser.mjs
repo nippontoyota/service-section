@@ -26,7 +26,7 @@ const server = createServer(async (req, res) => {
     if (backendUnavailable) return json(res, { message: "Temporary backend outage" }, 400);
     return json(res, url.searchParams.get("token_hash") === "eq." + hash ? { staff_id: profile.id, profiles: profile } : null);
   }
-  if (url.pathname === "/rest/v1/rpc/app_desk_snapshot") return json(res, snapshot());
+  if (url.pathname === "/rest/v1/rpc/app_desk_current") return json(res, snapshot());
   if (url.pathname === "/rest/v1/uploads") return json(res, [...uploads].filter(([,u]) => !u.confirmed).map(([id,u]) => ({ id, original_filename: u.name, status: u.state, processing_error: u.error || null, bills: bills.filter(b => b.upload_id === id) })));
   if (url.pathname === "/rest/v1/bills") {
     await delay(40);

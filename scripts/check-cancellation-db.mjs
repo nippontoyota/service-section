@@ -579,4 +579,38 @@ await check_("head office sees every branch, matches each branch's own figures, 
   await assert.rejects(cancel("head", owed), /not authorised/); await db.query("update profiles set active=false where id=$1", [staff.head]); await assert.rejects(overview(), /Active staff login/);
   for (const role of ["anon", "authenticated"]) { assert.equal((await one("select bool_or(has_function_privilege($1,oid,'execute')) p from pg_proc where proname like 'app_head_%' or proname in ('head_missing','head_snapshot','head_office_check')", [role])).p, false); assert.equal((await one("select has_table_privilege($1,'head_bills','select') p", [role])).p, false); }
 });
+await check_("the quick workspace and the older pages together hold exactly what the full one held, for everyone", async () => {
+  // Age two thirds of all bills, leaving their state as the earlier checks made it.
+  await db.exec("set session_replication_role=replica"); await db.query("create temp table aged as select id, upload_id, settlement_id from bills where hashtext(id::text) % 3 <> 0");
+  await db.query("update bills set updated_at=now()-interval '20 days', created_at=created_at-interval '20 days', cancelled_at=cancelled_at-interval '20 days' where id in (select id from aged)"); await db.query("update uploads set confirmed_at=confirmed_at-interval '20 days' where id in (select upload_id from aged)");
+  await db.query("update payments set recorded_at=now()-interval '20 days' where bill_id in (select id from aged)"); await db.query("update settlement_cases set approved_at=approved_at-interval '20 days', receipt_issued_at=receipt_issued_at-interval '20 days' where id in (select settlement_id from aged)"); await db.exec("set session_replication_role=origin");
+  await db.query("update profiles set active=true where id=$1", [staff.head]);
+  const sorted = list => list.map(x => x.id).sort(); let aged = 0, everyone = 0;
+  for (const [who, id] of Object.entries(staff)) {
+    const p = await one("select active, must_change_password, role from profiles where id=$1", [id]); if (!p?.active || p.must_change_password) continue;
+    if (p.role === "security") { for (const fn of ["app_desk_current($1)", "app_desk_older($1)", "app_activity($1)"]) await assert.rejects(db.query("select " + fn, [id]), /not accessible/); continue; }
+    const full = await snapshot(who), now = (await one("select app_desk_current($1) s", [id])).s, bills = [], payments = []; everyone++;
+    for (let after = null; ;) { const page = (await one("select app_desk_older($1,$2::jsonb,4) s", [id, after && JSON.stringify(after)])).s; bills.push(...page.bills); payments.push(...page.payments); assert.equal(page.cutoff, now.cutoff); if (!page.next) break; after = page.next; }
+    assert.equal(bills.length, now.older, who); aged += bills.length; assert.deepEqual(sorted([...now.bills, ...bills]), sorted(full.bills), who); assert.deepEqual(sorted([...now.payments, ...payments]), sorted(full.payments), who); assert.deepEqual(sorted(now.staff), sorted(full.staff), who); assert.deepEqual(now.audit, []);
+    const whole = new Map(full.bills.map(b => [b.id, b]));
+    for (const b of [...now.bills, ...bills]) { const f = whole.get(b.id); for (const key of Object.keys(b)) { if (key === "field_confidence") assert.deepEqual(b[key].document ?? null, f[key]?.document ?? null); else if (key === "settlement" && b[key]) { const { submitted_snapshot, approved_snapshot, ...rest } = f[key]; assert.deepEqual(b[key], rest); assert.ok(submitted_snapshot !== undefined || approved_snapshot !== undefined); } else if (key === "uploads") { const { file_hash, ...rest } = f[key]; assert.deepEqual({ ...b[key], file_hash: undefined }, { ...rest, file_hash: undefined }); assert.ok(b[key].file_hash === undefined || b[key].file_hash === file_hash); } else assert.deepEqual(b[key], f[key], who + " " + key); } }
+    // Nothing that still needs someone may be held back.
+    for (const b of bills) { const f = whole.get(b.id); assert.ok(f.uploads.confirmed_at); assert.ok(f.cancelled_at || !f.settlement || f.settlement.revoked || f.settlement.receipt_number, "waiting for a receipt"); assert.ok(f.cancelled_at || f.amount_paise === null || full.payments.filter(y => y.bill_id === b.id && !y.is_archived).reduce((n, y) => n + y.amount_paise, 0) === f.amount_paise, "unpaid"); }
+    const file = async target => (await one("select app_bill_file($1,$2) f", [id, target])).f, uploader = ["service_advisor", "accessories", "counter_sale", "service_advisor_bp"].includes(p.role);
+    for (const b of full.bills.slice(0, 6)) { const allowed = uploader ? b.uploaded_by === id || (b.cancel_by === p.role && (await one("select can_cancel_accessories or can_cancel_counter_sale c from profiles where id=$1", [id])).c) : p.role !== "cashier" && who !== "head" || Boolean(b.uploads.confirmed_at); assert.equal(Boolean(await file(b.id)), Boolean(allowed), who + " opens a PDF"); }
+    const unseen = (await db.query("select id from bills where not (id = any($1)) limit 2", [full.bills.map(b => b.id)])).rows; for (const b of unseen) { assert.equal(await file(b.id), null, who); await assert.rejects(db.query("select app_bill_history($1,$2)", [id, b.id]), /Bill not found/); }
+    if (full.bills[0]) { const h = (await one("select app_bill_history($1,$2) h", [id, full.bills[0].id])).h; assert.deepEqual(sorted(h.audit), sorted(full.audit.filter(a => a.bill_id === full.bills[0].id))); for (const a of h.audit) if (a.actor_id) assert.ok(h.people[a.actor_id] !== undefined || a.actor_id); }
+    if (p.role === "super_admin") { const all = []; for (let after = null; ;) { const { audit } = (await one("select app_activity($1,$2::jsonb,100) s", [id, after && JSON.stringify(after)])).s; all.push(...audit); if (audit.length < 100) break; after = { at: audit.at(-1).created_at, id: audit.at(-1).id }; } assert.deepEqual(sorted(all), sorted(full.audit)); } else await assert.rejects(db.query("select app_activity($1)", [id]), /Super admin/);
+  }
+  assert.ok(aged > 20 && everyone > 15, aged + " " + everyone);
+  // Touching an old bill brings it back into the quick workspace.
+  const old = (await one("select app_desk_older($1) s", [staff.accounts])).s.bills.find(b => b.amount_paise > 0 && !b.cancelled_at), paid = await one("select id from payments where bill_id=$1 limit 1", [old.id]); await db.query("select app_desk_action($1,'reverse',$2,'Wrong entry','')", [staff.admin, paid.id]);
+  assert.ok((await one("select app_desk_current($1) s", [staff.accounts])).s.bills.some(b => b.id === old.id));
+  for (const role of ["anon", "authenticated"]) assert.equal((await one("select bool_or(has_function_privilege($1,oid,'execute')) p from pg_proc where proname like 'desk_%' or proname in ('app_desk_current','app_desk_older','app_bill_history','app_activity','app_bill_file')", [role])).p, false);
+});
+await check_("a bank transfer is its own payment method and needs its reference", async () => {
+  await db.query("update profiles set active=true where id=$1", [staff.cashier]);
+  const pay = (b, method, transactionId) => db.query("select app_settle_bills($1,$2,$3)", [staff.cashier, randomUUID(), JSON.stringify({ action: "collect_batch", payer: "customer", details: {}, entries: [{ billId: b.id, amountPaise: b.amount, method, transactionId }] })]);
+  const b = await submit("sa"); await assert.rejects(pay(b, "Bank Transfer", null), /reference required/); await pay(b, "Bank Transfer", "UTR123"); assert.deepEqual((await db.query("select method, transaction_id from payments where bill_id=$1", [b.id])).rows, [{ method: "Bank Transfer", transaction_id: "UTR123" }]);
+});
 console.log(passed + " passed" + (process.exitCode ? ", with failures" : "")); process.exit();

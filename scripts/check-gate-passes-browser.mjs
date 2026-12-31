@@ -26,7 +26,7 @@ const server=createServer(async(req,res)=>{
   return json(res,profile?{staff_id:profile.id,profiles:profile}:null);
  }
  calls.push(url.pathname);
- if(url.pathname==='/rest/v1/rpc/app_desk_snapshot'){assert.equal(body.staff,cashier.id);return json(res,{bills,payments,staff:[cashier],audit:[],as_of:new Date().toISOString()});}
+ if(url.pathname==='/rest/v1/rpc/app_desk_current'){assert.equal(body.staff,cashier.id);return json(res,{bills,payments,staff:[cashier],audit:[],as_of:new Date().toISOString()});}
  if(url.pathname==='/rest/v1/rpc/app_settle_bills'){assert.equal(body.staff,cashier.id);assert.equal(body.payload.action,'collect_batch');assert.equal(body.payload.entries.length,1);assert.equal(body.payload.entries[0].amountPaise,10000);bill.approval_status='approved';payments.push({id:randomUUID(),bill_id:bill.id,amount_paise:10000,method:'Cash',occurred_at:new Date().toISOString(),recorded_by:cashier.id,source:'cashier'});return json(res,null);}
  if(url.pathname==='/rest/v1/rpc/app_issue_gate_pass'){
   assert.equal(body.staff,cashier.id);assert.equal(body.phone,'+919876543210');

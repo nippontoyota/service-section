@@ -8,6 +8,18 @@ export function moneyMethod(method: string): MoneyMethod {
   if (/^other:.*\bcard\b/i.test(method)) return "Card";
   return paymentMethods.find(m => m === method) ?? "Other";
 }
+// The heads Tally uses. FT is any money that reached the bank by transfer: GPay, QR and UPI as well as NEFT
+// and the like, including those typed under Other. What cannot be placed stays under Other to be checked.
+export const receiptGroups = ["Cash", "FT", "Card", "Cheque / DD", "Other"] as const;
+export type ReceiptGroup = typeof receiptGroups[number];
+export function receiptGroup(method: string): ReceiptGroup {
+  const known = moneyMethod(method), typed = method.replace(/^other:\s*/i, "").trim();
+  if (known === "Cash" || known === "Card") return known;
+  if (known === "GPay" || known === "Bank Transfer") return "FT";
+  if (known === "Cheque" || known === "Demand Draft") return "Cheque / DD";
+  if (/^cash$/i.test(typed)) return "Cash";
+  return /\b(ft|nft|neft|rtgs|imps|upi|qr|gpay|google pay|phonepe|paytm|bank transfer|net ?banking)\b/i.test(typed) ? "FT" : "Other";
+}
 export type CollectionLine = {
   payment: Payment; bill: DeskBill; method: MoneyMethod; insurer: boolean; day: string;
   // Set when this reference covers more than one payment that day, as the bank shows one amount.
@@ -29,6 +41,11 @@ export function collectionLines(snapshot: Snapshot): CollectionLine[] {
 // Reversals are negative, so totals stay right. An insurer pays the bank directly, so its money
 // never joins what the cashier collected.
 export const linesInView = (lines: CollectionLine[], view: CollectionView | null) => lines.filter(l => view === null || (view === "insurer" ? l.insurer : !l.insurer && (view === "customer" || l.method === view)));
+// What the cashier took from customers on one day, whenever the bill was made, in the order it is entered in Tally.
+export function dayReceipts(snapshot: Snapshot, day: string) {
+  const lines = collectionLines(snapshot).filter(l => l.day === day && !l.insurer).map(l => ({ ...l, group: receiptGroup(l.payment.method) })).reverse();
+  return receiptGroups.map(group => { const rows = lines.filter(l => l.group === group); return { group, rows, total: linesTotal(rows) }; });
+}
 export const linesTotal = (lines: CollectionLine[]) => lines.reduce((sum, l) => sum + l.payment.amount_paise, 0);
 
 const plain = (value?: string | null) => (value ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");

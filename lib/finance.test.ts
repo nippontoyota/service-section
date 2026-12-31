@@ -329,5 +329,5 @@ test("a customer's card number is refused as a card slip number, and insurers ne
   // Slip numbers: a 6-digit approval code, a 12-digit bank reference, and a long number that is not a card's.
   for (const value of ["004521", "636212345678", "4111111111111112", "TXN-4111111111111111"]) assert.equal(transactionId(value, "Card"), value);
   assert.equal(transactionId("4111111111111111", "GPay"), "4111111111111111");
-  assert.deepEqual(insurerPaymentMethods, ["GPay", "Cheque", "Demand Draft", "Other"]);
+  assert.deepEqual(insurerPaymentMethods, ["GPay", "Bank Transfer", "Cheque", "Demand Draft", "Other"]);
 });

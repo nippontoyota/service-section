@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { fixtureSnapshot } from './test-fixtures';
-import { accountsBills, billMoney, collectionLines, findPayments, linesInView, linesTotal, moneyMethod, unpaidCredit, type CollectionView } from './accounts';
+import { accountsBills, billMoney, collectionLines, dayReceipts, findPayments, linesInView, linesTotal, moneyMethod, receiptGroup, unpaidCredit, type CollectionView } from './accounts';
 import { spreadsheet } from './spreadsheet';
 import { report, type Payment } from './desk';
 import type { Settlement } from './settlement';
@@ -13,6 +13,28 @@ test('card typed under Other counts as Card, and unclear entries stay Other', ()
  for (const typed of ['Card', 'Other: card', 'Other: CARD PYMT', 'Other: credit card']) assert.equal(moneyMethod(typed), 'Card');
  for (const typed of ['Other: paid', 'Other: QR CODE', 'Other: discarded', 'not stated']) assert.equal(moneyMethod(typed), 'Other');
  assert.equal(moneyMethod('Cash'), 'Cash'); assert.equal(moneyMethod('Demand Draft'), 'Demand Draft');
+});
+
+test('receipts fall under the heads Tally uses', () => {
+ const under = (group: string, methods: string[]) => { for (const m of methods) assert.equal(receiptGroup(m), group, m); };
+ under('Cash', ['Cash', 'Other: CASH']); under('Card', ['Card', 'Other: CARD PYMT', 'Other: CARD OPYMT']); under('Cheque / DD', ['Cheque', 'Demand Draft']);
+ under('FT', ['GPay', 'Bank Transfer', 'Other: FT 16987', 'Other: FT 12-12-2026', 'Other: NFT/SOME FIRM/AXSK1/AXIS BANK', 'Other: UPI IN/6346/98@federal', 'Other: QR CODE', 'Other: neft']);
+ under('Other', ['Other: paid', 'Other: PAID', 'Other: ADVANCE ADJUSTED', 'Other: 20559', 'Other: ZERO BILL', 'Other: gift', 'not stated']);
+});
+
+test('the day of receipts counts money received that day, whenever the bill was made', () => {
+ const data = fixtureSnapshot(); data.bills[0].uploads!.confirmed_at = '2026-11-01T05:00:00Z';
+ data.payments = [pay('late', 'sample-0', 700, 'Cash', '2026-12-30T12:00:00Z'), pay('early', 'sample-1', 5000, 'Cash', '2026-12-30T04:00:00Z'), pay('ft', 'sample-1', 20000, 'Other: FT 1', '2026-12-30T05:00:00Z'), pay('gp', 'sample-2', 1000, 'GPay', '2026-12-30T05:30:00Z'),
+  pay('back', 'sample-1', -5000, 'Cash', '2026-12-30T06:00:00Z', { reversal_of: 'early' }), pay('ins', 'sample-3', 90000, 'Bank Transfer', '2026-12-30T08:00:00Z', { payer: 'insurer' }), pay('other-day', 'sample-0', 99, 'Card', '2026-12-29T08:00:00Z'), pay('odd', 'sample-0', 300, 'Other: paid', '2026-12-30T09:00:00Z')];
+ const day = dayReceipts(data, '2026-12-30'), of = (group: string) => day.find(g => g.group === group)!;
+ assert.deepEqual(of('Cash').rows.map(r => r.payment.id), ['early', 'back', 'late'], 'in the order they were recorded'); assert.equal(of('Cash').total, 700, 'a reversal is taken off');
+ assert.equal(of('FT').total, 21000, 'the insurer\'s transfer is not the cashier\'s'); assert.equal(of('Card').total, 0); assert.equal(of('Other').total, 300);
+ assert.equal(day.reduce((n, g) => n + g.total, 0), 22000, 'the heads add up to everything the cashier took');
+});
+
+test('a sheet can carry its totals above the table', () => {
+ const text = new TextDecoder().decode(spreadsheet({ name: 'R', intro: [['Report'], [], ['Cash', { number: 2 }, { paise: 70050 }]], columns: [{ title: 'Head', width: 9 }, { title: 'Amount', width: 9 }], rows: [['Cash', { paise: 100 }]], total: ['Total', { paise: 100 }] }));
+ assert.match(text, /<c r="C3" s="4"><v>700.5<\/v>/); assert.match(text, /<c r="A4" s="1"[^>]*><is><t[^>]*>Head/); assert.match(text, /<c r="B5" s="2"><v>1</); assert.match(text, /<c r="A6"[^>]*><is><t[^>]*>Total/); assert.match(text, /autoFilter ref="A4:B5"/); assert.doesNotMatch(text, /state="frozen"/);
 });
 
 test('a day of collections follows the Indian date and keeps insurer money apart', () => {

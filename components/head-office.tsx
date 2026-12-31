@@ -180,7 +180,7 @@ function Missing({ branches, branch, today, onBranch }: { branches: Branch[]; br
     </section></section>;
 }
 
-const methodOrder = ["Cash", "GPay", "Card", "Cheque", "Demand Draft", "Other", "Insurer"];
+const methodOrder = ["Cash", "GPay", "Card", "Bank Transfer", "Cheque", "Demand Draft", "Other", "Insurer"];
 function Payments({ branches, branch, today, start, onBranch, onSelect }: { branches: Branch[]; branch: string; today: string; start: Days; onBranch: (id: string) => void; onSelect: (id: string) => void }) {
   const [method, setMethod] = useState(""), [query, setQuery] = useState(""), [days, setDays] = useState<Days>(start);
   const list = usePages<PaymentPage, HeadPayment>({ view: "payments", branch, method, query, ...days }), methods = list.data?.methods ?? {}, name = (id: string) => branches.find(b => b.id === id)?.name ?? "";

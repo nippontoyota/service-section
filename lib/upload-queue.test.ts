@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { selectFiles, fileIdentity, restoreDrafts, withWorkers, type UploadFile } from "./upload-queue";
-import { PdfLinks } from "./pdf-preview";
 import { cashierView } from "./desk";
 import { fixtureSnapshot } from "./test-fixtures";
 import { demoAction } from "./desk-demo";
@@ -30,19 +29,6 @@ test("draft recovery groups multiple bills in original page order and retains fa
   snapshot.drafts = [{ id: "stored", original_filename: "batch.pdf", status: "review", processing_error: null, bills: [{ ...snapshot.bills[0], page_from: 3 }, { ...snapshot.bills[1], page_from: 1 }] }, { id: "failed", original_filename: "retry.pdf", status: "failed", processing_error: "Read failed", bills: [] }];
   const restored = restoreDrafts(snapshot);
   assert.deepEqual(restored[0].bills.map(b => b.page_from), [1,3]); assert.equal(restored[1].uploadId, "failed"); assert.equal(restored[1].stored, true); assert.equal(restored[1].state, "failed");
-});
-test("signed links deduplicate, expire early, retry failures and cannot repopulate after logout", async () => {
-  const links = new PdfLinks(); let calls = 0;
-  const fetchLink = async () => { calls++; return { uploadId: "upload", url: "signed", expiresAt: Date.now() + 300_000 }; };
-  await Promise.all([links.get("upload", fetchLink), links.get("upload", fetchLink)]);
-  await links.get("upload", fetchLink); assert.equal(calls, 1);
-  links.delete("upload"); await links.get("upload", fetchLink); assert.equal(calls, 2);
-  links.clear(); await links.get("upload", async () => ({ ...(await fetchLink()), expiresAt: Date.now() + 10_000 }));
-  await links.get("upload", fetchLink); assert.equal(calls, 4);
-  links.clear(); await assert.rejects(links.get("upload", async () => { throw new Error("offline"); }));
-  await links.get("upload", fetchLink); assert.equal(calls, 5);
-  links.clear(); const pending = links.get("upload", fetchLink); links.clear(); await pending;
-  await links.get("upload", fetchLink); assert.equal(calls, 7);
 });
 test("cashier views include historical pending bills, payment transitions, reversal and no-charge archive", () => {
   let snapshot = fixtureSnapshot();

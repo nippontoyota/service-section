@@ -50,9 +50,11 @@ export type DeskBill = {
 export type Payment = { payer?: "customer" | "insurer"; collection_id?: string | null; id: string; bill_id: string; amount_paise: number; method: string; transaction_id?: string | null; occurred_at: string; recorded_at: string; recorded_by: string | null; source: string; reversal_of: string | null; reason: string | null; is_archived?: boolean };
 export type Audit = { id: string; bill_id: string | null; actor_id: string | null; action: string; created_at: string; detail: Record<string, unknown> };
 export type DraftUpload = { id: string; original_filename: string; status: string; processing_error: string | null; bills: DeskBill[] };
-export type Snapshot = { drafts?: DraftUpload[]; bills: DeskBill[]; payments: Payment[]; staff: Staff[]; audit: Audit[]; branches?: Branch[]; as_of: string; schema_version?: number };
+export type Snapshot = { drafts?: DraftUpload[]; bills: DeskBill[]; payments: Payment[]; staff: Staff[]; audit: Audit[]; branches?: Branch[]; as_of: string; schema_version?: number;
+  // Finished bills left out of this answer, and the day before which they were last touched.
+  older?: number; cutoff?: string };
 export type Metric = "paid" | "unpaid" | "pending";
-export const paymentMethods = ["Cash", "GPay", "Card", "Cheque", "Demand Draft", "Other"] as const;
+export const paymentMethods = ["Cash", "GPay", "Card", "Bank Transfer", "Cheque", "Demand Draft", "Other"] as const;
 // An insurance company pays straight into the bank, never in cash or by card.
 export const insurerPaymentMethods = paymentMethods.filter(m => m !== "Cash" && m !== "Card");
 export function paymentMethod(method: unknown, other: unknown = "") {
@@ -64,7 +66,7 @@ export function paymentMethod(method: unknown, other: unknown = "") {
 export function paymentReferenceLabel(method: string) {
   if (method === "Cheque") return "Cheque number";
   if (method === "Card") return "Card slip number";
-  return method === "GPay" || method === "Demand Draft" ? "Transaction ID" : null;
+  return method === "GPay" || method === "Bank Transfer" || method === "Demand Draft" ? "Transaction ID" : null;
 }
 // 13 to 19 digits that pass the check every bank card number passes.
 function looksLikeCardNumber(value: string) {

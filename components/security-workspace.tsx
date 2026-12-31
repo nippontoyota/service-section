@@ -9,7 +9,9 @@ import { OperationDialog, OperationStatus, useOperation } from "./operation-feed
 import "./service-desk.css";
 import "./security-workspace.css";
 
-export function SecurityWorkspace({ origin, code }: { origin: string; code?: string }) {
+export function SecurityWorkspace({ origin, code: opened }: { origin: string; code?: string }) {
+ // Set by the page address, or by a scan here without loading another page.
+ const [code, setCode] = useState(opened);
  const feedback = useOperation();
  const uncertain = useRef(false);
  const video = useRef<HTMLVideoElement>(null);
@@ -19,7 +21,7 @@ export function SecurityWorkspace({ origin, code }: { origin: string; code?: str
  const [scanning, setScanning] = useState(false);
  const [error, setError] = useState("");
  const [pass, setPass] = useState<GatePass | null>(null);
- const [busy, setBusy] = useState(Boolean(code));
+ const [busy, setBusy] = useState(Boolean(opened));
  const [confirmed, setConfirmed] = useState(false);
  const [signingOut, setSigningOut] = useState(false);
  const [logoutUncertain, setLogoutUncertain] = useState(false);
@@ -63,7 +65,8 @@ export function SecurityWorkspace({ origin, code }: { origin: string; code?: str
   } catch (e) { setEntryNote(e instanceof Error ? e.message : "Could not mark exited. Retry."); }
   finally { setExitingId(""); }
  }
- useEffect(() => () => { stopped.current = true; scanner.current?.destroy(); }, []);
+ // The scanner is fetched ahead, so the camera opens as soon as it is asked for.
+ useEffect(() => { void import("qr-scanner").catch(() => {}); return () => { stopped.current = true; scanner.current?.destroy(); }; }, []);
  async function check(confirm = false) {
   if (!code || inFlight.current || (confirm && uncertain.current)) return;
   if (!feedback.begin(confirm ? "Confirming vehicle exit…" : "Verifying gate pass…", undefined, "inline")) return;
@@ -95,7 +98,16 @@ export function SecurityWorkspace({ origin, code }: { origin: string; code?: str
   scanner.current?.stop(); setScanning(false);
   const parsed = gateCodeFromLink(value, origin);
   if (!parsed) { setError("Invalid QR code. Try scanning again."); return; }
-  window.location.assign("/security/verify/" + parsed);
+  // A refresh still opens this pass, and the check below starts at once.
+  window.history.replaceState(null, "", "/security/verify/" + parsed);
+  setBusy(true); setCode(parsed);
+ }
+ // Back to scanning with the camera already starting.
+ function next() {
+  if (inFlight.current) return;
+  uncertain.current = false; setPass(null); setConfirmed(false); setError(""); setCode(undefined);
+  window.history.replaceState(null, "", "/security");
+  setTimeout(() => void start(), 0);
  }
  async function start() {
   setError(""); setScanning(true); stopped.current = false;
@@ -146,7 +158,7 @@ export function SecurityWorkspace({ origin, code }: { origin: string; code?: str
     {pass.status === "Valid" && !busy && <><p>{isChassis(pass) ? "This vehicle has no number plate yet. Compare this chassis number with the one on the vehicle before confirming." : pass.vehicle ? "Compare this registration with the physical vehicle before confirming." : "No vehicle registration recorded for this pass — confirm the customer before allowing exit."}</p><button className="sd-primary" onClick={() => void check(true)}>Confirm exit</button></>}
    </div>}
    {!confirmed && <button disabled={busy} className="sd-secondary" onClick={() => void check()}>{busy ? "Checking…" : "Retry verification"}</button>}
-   <a className="gate-next" href="/security">Scan next vehicle</a>
+   <button className={"gate-next " + (confirmed ? "sd-primary" : "sd-secondary")} disabled={busy} onClick={next}>Scan next vehicle</button>
   </> : mode === "entry" ? <>
    <p>Enter the registration, then tap why the vehicle is here — this logs the entry immediately.</p>
    <input ref={vehicleField} autoFocus value={vehicleInput} onChange={e => setVehicleInput(e.target.value)} placeholder="e.g. KL07AB1234" disabled={entryBusy}

@@ -2,11 +2,10 @@ import { randomBytes } from "node:crypto";
 import { after, NextResponse } from "next/server";
 import { AuthenticationError, requireStaff, startSession } from "@/lib/supabase-server";
 import { hashPassword } from "@/lib/password";
-import { loadDesk } from "@/lib/desk-session";
+import { loadDesk, loadDeskPart } from "@/lib/desk-session";
 import { isAccountType, isUploaderRole, paymentMethod, reviewsRequests, transactionId } from "@/lib/desk";
 import { approvalActions, normalizeApprovalRequest } from "@/lib/approval";
 import { normalizeSettlementRequest } from "@/lib/settlement";
-import { cancelsDepartment } from "@/lib/cancellation";
 import { hasTwoSides } from "@/lib/bill-side";
 import { isHeadOffice } from "@/lib/head-office";
 import { notifyRequest } from "@/lib/notify";
@@ -15,7 +14,7 @@ export const maxDuration = 60;
 const json = (value: unknown, status = 200) => NextResponse.json(value, { status, headers: { "Cache-Control": "no-store" } });
 export async function GET(request: Request) {
   try {
-    return json(await loadDesk(request));
+    return json(await loadDeskPart(request) ?? await loadDesk(request));
   } catch (e) { return json({ error: e instanceof Error ? e.message : "Could not load workspace" }, e instanceof AuthenticationError ? 401 : 503); }
 }
 export async function POST(request: Request) {
@@ -111,16 +110,8 @@ export async function POST(request: Request) {
       const { error: auditError } = await service.from("audit_events").insert({actor_id:user.id,bill_id:bill.id,action:"reextracted",detail:{previous_amount:bill.amount_paise,amount:extracted.amountPaise}});
       if (auditError) throw auditError;
     } else if (body.action === "pdf") {
-      const { data: visible, error: accessError } = await service.rpc("app_desk_snapshot", { staff: user.id });
-      if (accessError || !visible?.bills?.some((b: { id: string }) => b.id === body.target)) throw new Error("Bill not accessible");
-      const { data: bill, error } = await service.from("bills")
-        .select("upload_id,uploaded_by,uploads!inner(storage_path,confirmed_at)").eq("id", body.target).single();
-      if (error || !bill) throw new Error("Bill not accessible");
-      // The assigned accessories or counter sale person opens colleagues' bills to check them before cancelling.
-      const answersFor = cancelsDepartment(profile) && visible.bills.some((b: { id: string; cancel_by?: string }) => b.id === body.target && b.cancel_by === profile.role);
-      if (isUploaderRole(profile.role) && bill.uploaded_by !== user.id && !answersFor) throw new Error("Bill not accessible");
-      const upload = bill.uploads as unknown as { storage_path: string; confirmed_at: string | null };
-      if (profile.role === "cashier" && !upload.confirmed_at) throw new Error("PDF not accessible");
+      // Only screens opened before the PDF address was used directly still ask here; that address checks access itself.
+      if (typeof body.target !== "string" || !/^[0-9a-f-]{36}$/i.test(body.target)) throw new Error("Bill not accessible");
       return json({ url: `/api/bills/${body.target}/pdf`, uploadId: body.target, expiresAt: Date.now() + 300_000 });
     } else if (body.action === "create_branch") {
       if (profile.role !== "super_admin") throw new Error("Super admin role required");

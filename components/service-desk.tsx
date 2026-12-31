@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import Image from "next/image";
 import { ArrowUpRight, Banknote, ChevronRight, Eye, EyeOff, FileText, LayoutDashboard, LogOut, Search, ShieldCheck, Trash2, Upload, Users, X } from "lucide-react";
 import { accountType, accountTypeLabels, balance, canApprove, cashierDailyReport, compareCashierTokens, paymentReferenceLabel, billAmount, billType, isCancelled, isSupportingNote, isUploaderRole, customerKey, groupCustomers, isPaid, indiaDate, jobTitle, money, report, reviewsRequests, submissionProblem, teamLeaderBranchBills, tokenNumber, type DeskBill, type Metric, type Snapshot, type Staff } from "@/lib/desk";
@@ -12,7 +12,6 @@ import { DeskSidebar } from "./desk-sidebar";
 import { demoSetMakesBills, hasTwoSides, isBillSide, leaderWork, mayMakeBills } from "@/lib/bill-side";
 import { Brand } from "./desk-brand";
 import { fileIdentity, selectFiles, restoreDrafts, withWorkers, type UploadFile } from "@/lib/upload-queue";
-import { PdfLinks } from "@/lib/pdf-preview";
 import { customerPhone } from "@/lib/whatsapp";
 import { readApiResponse } from "@/lib/api-response";
 import { OperationDialog, OperationStatus, useOperation } from "./operation-feedback";
@@ -21,7 +20,7 @@ import { cashierRows, demoSettlement, normalizeSettlementRequest, receivableGrou
 import { ApprovalPanel, PaymentRoutePicker, TeamLeaderWorkspace } from "./approval-panel";
 import { approvalActions, demoApproval, normalizeApprovalRequest, validateApproval, cashierAccessible } from "@/lib/approval";
 import { SettlementPanel } from "./settlement-panel";
-import { AllBills, DailyCollections, longDate, UnpaidCredit } from "./accounts-pages";
+import { AllBills, CashierReceipts, DailyCollections, longDate, UnpaidCredit } from "./accounts-pages";
 import { AccountsBill } from "./accounts-bill";
 import { unpaidCredit } from "@/lib/accounts";
 import { billGroupDepartments, demoDeclareBillGroups, demoReleaseBillGroup, isBillGroupWaiting, validateDeclaration, type BillGroupDeclaration } from "@/lib/bill-group";
@@ -32,6 +31,8 @@ import { disablePhone } from "@/lib/phone-notifications";
 import { allBillsViewLabels, billSectionLabels, dashboardViews, sectionBills, type AllBillsView, type BillSection } from "@/lib/bill-sections";
 import { accountsStateIn, billStateIn, BillTimeline, dateTime, DeskDialog, settlementAudit, statusClass } from "./desk-parts";
 import { HeadOffice } from "./head-office";
+import { ActivityLog, BillHistory } from "./bill-history";
+import { olderNeeded, withOlder, type OlderBills, type OlderPage } from "@/lib/desk-older";
 import { isHeadOffice } from "@/lib/head-office";
 import "./service-desk.css";
 
@@ -60,7 +61,25 @@ const readDemo = (): Snapshot => {
 
 export function ServiceDesk({ demo, ready, initial, initialError = "", openBill }: { demo: boolean; ready: boolean; initial?: { profile: Staff; snapshot?: Snapshot }; initialError?: string; openBill?: string }) {
   const [profile, setProfile] = useState<Staff | null>(initial?.profile ?? null);
-  const [data, setData] = useState<Snapshot>(initial?.snapshot ?? empty);
+  // What the last refresh sent, joined with the older finished bills fetched once after signing in.
+  const [current, setData] = useState<Snapshot>(initial?.snapshot ?? empty), [older, setOlder] = useState<OlderBills | null>(null), [olderTry, setOlderTry] = useState(0);
+  const ownerId = profile && !profile.must_change_password ? profile.id : undefined;
+  const data = useMemo(() => withOlder(current, older, ownerId), [current, older, ownerId]), needsOlder = !demo && olderNeeded(current, older, ownerId);
+  useEffect(() => {
+    if (!needsOlder || !ownerId) return;
+    let left = false, retry: ReturnType<typeof setTimeout> | undefined;
+    (async () => {
+      const bills: OlderPage["bills"] = [], payments: OlderPage["payments"] = [];
+      for (let next: OlderPage["next"] = null; ;) {
+        const page: OlderPage = await requestJson("/api/desk?older=1" + (next ? `&at=${encodeURIComponent(next.at)}&id=${next.id}` : ""));
+        if (left) return;
+        bills.push(...page.bills); payments.push(...page.payments); next = page.next;
+        setOlder({ owner: ownerId, cutoff: page.cutoff, bills: [...bills], payments: [...payments], done: !next });
+        if (!next) return;
+      }
+    })().catch(() => { if (!left) retry = setTimeout(() => setOlderTry(n => n + 1), 30000); });
+    return () => { left = true; clearTimeout(retry); };
+  }, [needsOlder, ownerId, current.cutoff, olderTry]);
   const [busy, setBusy] = useState(false);
   const feedback = useOperation();
   const uncertain = useRef(false);
@@ -101,7 +120,6 @@ export function ServiceDesk({ demo, ready, initial, initialError = "", openBill 
   const batchLock = useRef(false);
   const refreshVersion = useRef(0);
   const lastRefresh = useRef(0);
-  const links = useRef(new PdfLinks());
   const localUrls = useRef(new Map<string, string>());
   const pdfRequest = useRef(0);
   const pdfDisplayStart = useRef("");
@@ -111,7 +129,6 @@ export function ServiceDesk({ demo, ready, initial, initialError = "", openBill 
   const initialFetch = useRef(demo || Boolean(initialError));
   const clearPreviews = useCallback(() => {
     pdfRequest.current++;
-    links.current.clear();
     for (const url of localUrls.current.values()) URL.revokeObjectURL(url);
     localUrls.current.clear();
     setPdfUrl(""); setPdfError(""); setPdfLoading(false); setPaymentForm(null);
@@ -155,7 +172,7 @@ export function ServiceDesk({ demo, ready, initial, initialError = "", openBill 
   const staffForm = useRef<HTMLFormElement>(null);
 
   const api = useCallback(async (url: string, body?: unknown) => {
-    const write = Boolean(body) && (body as ActionBody).action !== "pdf";
+    const write = Boolean(body);
     if (write && uncertain.current) throw new Error("Refresh status before retrying the uncertain request.");
     try {
       return await requestJson(url, { method: body ? "POST" : "GET", credentials: "same-origin", headers: {
@@ -303,7 +320,7 @@ export function ServiceDesk({ demo, ready, initial, initialError = "", openBill 
     try {
       if (!demo) { await api("/api/auth/logout", {}); await disablePhone(false).catch(() => {}); }
       refreshVersion.current++;
-      sessionStorage.removeItem("desk-demo-user"); setProfile(null); setData(empty); setSelectedId(null); clearPreviews(); profileId.current = undefined; setFiles([]); setTokens({}); setBillGroupChoice({}); setReplacementChoice({}); setUploadOpen(false); setShowPassword(false); setNotice(""); setStaffPassword("");
+      sessionStorage.removeItem("desk-demo-user"); setProfile(null); setData(empty); setOlder(null); setSelectedId(null); clearPreviews(); profileId.current = undefined; setFiles([]); setTokens({}); setBillGroupChoice({}); setReplacementChoice({}); setUploadOpen(false); setShowPassword(false); setNotice(""); setStaffPassword("");
       setPhones({}); setGateLinks({}); setGatePages({}); setGateDocuments({});
       await feedback.finish("success", "Signed out");
     } catch (e) { const message = e instanceof Error ? e.message : "Could not sign out. Please retry."; setNotice(message); await feedback.finish("failure", "Sign-out could not be confirmed", message); }
@@ -633,7 +650,6 @@ export function ServiceDesk({ demo, ready, initial, initialError = "", openBill 
     } finally { refreshVersion.current++; batchLock.current = false; setBatchBusy(false); }
   }
   function forgetPreview(uploadId: string) {
-    links.current.delete(uploadId);
     const url = localUrls.current.get(uploadId);
     if (url) {
       URL.revokeObjectURL(url);
@@ -700,20 +716,15 @@ export function ServiceDesk({ demo, ready, initial, initialError = "", openBill 
           if (!stored) throw new Error("This PDF is not stored in this browser. Please upload the original again.");
           blob = stored;
         } else {
-          const link = demo ? { url: "/api/demo/reference-bills?file=" + encodeURIComponent(bill.reference_file || "") } : await links.current.get(bill.id, () => api("/api/desk", { action: "pdf", target: bill.id }));
-          if (request !== pdfRequest.current) return;
+          const address = demo ? "/api/demo/reference-bills?file=" + encodeURIComponent(bill.reference_file || "") : `/api/bills/${bill.id}/pdf`;
           const started = "pdf-download-start:" + request;
           performance.mark(started);
           blob = await boundedRequest(async signal => {
-            const response = await fetch(link.url, { signal });
-            if (!response.ok) { links.current.delete(bill.id); throw new Error("PDF could not be downloaded. Please retry."); }
+            const response = await fetch(address, { signal });
+            if (!response.ok) throw new Error("PDF could not be downloaded. Please retry.");
             return response.blob();
           });
           performance.measure("pdf-download", started); performance.clearMarks(started);
-          if ("timings" in link && link.timings) {
-            performance.measure("pdf-authorization", { start: 0, duration: link.timings.authorization });
-            performance.measure("pdf-signing", { start: 0, duration: link.timings.signing });
-          }
         }
         if (request !== pdfRequest.current) return;
         url = URL.createObjectURL(blob); localUrls.current.set(cacheKey, url);
@@ -810,7 +821,7 @@ export function ServiceDesk({ demo, ready, initial, initialError = "", openBill 
   const sections = useSections ? sectionBills(rows, data.payments) : null;
   const tlViews = showsAllBillsDashboard ? dashboardViews(rows, data.payments) : null;
   const selectedGroup = selected ? groupCustomers(visible.bills).find(g => g.id === (selected.customer_id || customerKey(selected))) : undefined;
-  const timeline = selected ? <BillTimeline bill={selected} snapshot={data} person={person}/> : null;
+  const timeline = selected ? demo ? <BillTimeline bill={selected} snapshot={data} person={person}/> : <BillHistory bill={selected} snapshot={data} person={person}/> : null;
   const renderCustomerGroup = (group: ReturnType<typeof groupCustomers>[number]) => <Fragment key={group.id}><tr className="sd-customer-group"><td colSpan={7}><button onClick={() => setCustomerFilter(group.id)}><Users size={16}/><strong>{group.name}</strong><span>{group.reference ? "Customer ID " + group.reference : "Matched by name + vehicle, or kept separate"}</span><b>{group.bills.length} bill{group.bills.length === 1 ? "" : "s"} · {group.bills.some(b => b.amount_paise !== null) ? money(group.total) : "No amount stated"}{group.missingAmounts > 0 ? " + unread totals" : ""}</b></button></td></tr>{group.bills.map(b => <BillRow key={b.id} bill={b} state={billState(b)} outstanding={isCancelled(b) ? null : balance(b, data.payments)} uploader={person(b.uploaded_by)} onSelect={selectBill}/>)}</Fragment>;
 
   // One bill is a plain row; two or more are one customer's unpaid credit under a shared heading.
@@ -833,12 +844,14 @@ export function ServiceDesk({ demo, ready, initial, initialError = "", openBill 
       {!["team_leader", "bp_team_leader", "accounts_head"].includes(profile.role) && <button aria-current={tab === (profile.role === "cashier" ? "archive" : "bills") ? "page" : undefined} onClick={() => { setTab(profile.role === "cashier" ? "archive" : "bills"); setQuery(""); setCustomerFilter(null); }}><FileText size={19}/>{profile.role === "cashier" ? "Archive" : "Bill archive"}<span>{profile.role === "cashier" ? cashierRows(visible, "archive", analyticsDay, "").length : ownBills.length}</span></button>}
       {profile.role === "cashier" && <button aria-current={tab === "receivables" ? "page" : undefined} onClick={() => { setTab("receivables"); setQuery(""); setCustomerFilter(null); }}><FileText size={19}/>Receivables<span>{cashierRows(visible, "receivables", analyticsDay, "").length}</span></button>}
       {profile.role === "cashier" && <button aria-current={tab === "daily" ? "page" : undefined} onClick={() => { setTab("daily"); setQuery(""); setCustomerFilter(null); }}><LayoutDashboard size={19}/>Daily report<span>{cashierRows(visible, "daily", analyticsDay, "").length}</span></button>}
+      {profile.role === "cashier" && <button aria-current={tab === "receipts" ? "page" : undefined} onClick={() => { setTab("receipts"); setQuery(""); setCustomerFilter(null); }}><Banknote size={19}/>Receipts</button>}
       {profile.role === "accounts_head" && <button aria-current={tab === "insurer_collections" ? "page" : undefined} onClick={() => { setTab("insurer_collections"); setQuery(""); setCustomerFilter(null); }}><FileText size={19}/>Insurer collections<span>{insurerCollectionsList.length}</span></button>}
       {profile.role === "super_admin" && <><button aria-current={tab === "staff" ? "page" : undefined} onClick={() => setTab("staff")}><Users size={19}/>Staff accounts</button><button aria-current={tab === "activity" ? "page" : undefined} onClick={() => setTab("activity")}><ShieldCheck size={19}/>Activity log</button></>}
     </nav><div className="sd-sidebar-bottom"><span className="sd-retained"><ShieldCheck size={18}/>Permanent bill history</span><strong>{profile.full_name}</strong><small>{isBillSide(profile) ? "" : profile.staff_id + " · "}{jobTitle(profile)}</small><NotificationMenuButton phone={phone}/><button className="sd-plain" disabled={busy || Boolean(authTransition)} onClick={() => void logout()}><LogOut size={16}/>Sign out</button></div></DeskSidebar>
     <main className="sd-main"><OperationStatus operation={feedback.operation}/>
       {demo && <div className="sd-demo-banner">LOCAL PDF WORKSPACE <span>Supplied PDFs and local uploads · no Supabase connection</span></div>}
-      <header className="sd-header"><div><span className="sd-eyebrow">BILLDESK / {jobTitle(profile).toUpperCase()}</span><h1>{onCancelTab ? cancelTab === "other_bills" ? "Counter sale and BP bills." : `Every ${cancelDepartment} bill.` : tab === "all_bills" ? "Every branch bill." : reviewer ? "Review. Approve. Follow up." : tab === "staff" ? "Your people. Their access." : tab === "activity" ? "A record of every action." : tab === "archive" ? "Archive" : tab === "receivables" ? "Receivables" : tab === "daily" ? "Daily report" : tab === "insurer_collections" ? "Insurer collections" : tab === "collections" ? "Daily collections" : tab === "unpaid_credit" ? "Unpaid credit" : tab === "bills" ? profile.role === "accounts_head" ? "All bills" : "The bill archive." : isUploaderRole(profile.role) ? "Prepare bills for payment." : "Overview"}</h1><p>{onCancelTab ? cancelTab === "other_bills" ? "Bills from these departments that you can cancel." : `Submitted ${cancelDepartment} bills for your branch, which you can cancel.` : tab === "all_bills" ? "All cash, insurance and credit bills for your branch." : isUploaderRole(profile.role) ? "Choose a PDF. Amounts and details are read automatically." : profile.role === "cashier" ? tab === "archive" ? "Paid bills and supporting documents." : tab === "receivables" ? "Collect outstanding insurance and credit balances, and record follow-ups." : tab === "daily" ? "Everything submitted on this date — pending and paid." : "Today’s submissions. Search to find bills from any date." : reviewer ? "Approve insurance and credit requests, then track payment recovery." : tab === "insurer_collections" ? "Insurance bills with a share still due from the insurer, paid direct to the bank." : tab === "collections" ? "Money recorded in BillDesk each day, to match with the cash box, card machine and bank." : tab === "unpaid_credit" ? "Approved credit that has not been paid yet, and who is responsible for it." : profile.role === "accounts_head" ? "Every submitted bill in your branch, and what is still owed." : "Track paid bills, unpaid bills, and bills awaiting approval."}</p></div><button className="sd-secondary" disabled={busy} onClick={() => void perform(refreshStatus)}>Refresh</button></header>
+      <header className="sd-header"><div><span className="sd-eyebrow">BILLDESK / {jobTitle(profile).toUpperCase()}</span><h1>{onCancelTab ? cancelTab === "other_bills" ? "Counter sale and BP bills." : `Every ${cancelDepartment} bill.` : tab === "all_bills" ? "Every branch bill." : reviewer ? "Review. Approve. Follow up." : tab === "staff" ? "Your people. Their access." : tab === "activity" ? "A record of every action." : tab === "archive" ? "Archive" : tab === "receivables" ? "Receivables" : tab === "daily" ? "Daily report" : tab === "insurer_collections" ? "Insurer collections" : tab === "receipts" ? "Receipts" : tab === "collections" ? "Daily collections" : tab === "unpaid_credit" ? "Unpaid credit" : tab === "bills" ? profile.role === "accounts_head" ? "All bills" : "The bill archive." : isUploaderRole(profile.role) ? "Prepare bills for payment." : "Overview"}</h1><p>{onCancelTab ? cancelTab === "other_bills" ? "Bills from these departments that you can cancel." : `Submitted ${cancelDepartment} bills for your branch, which you can cancel.` : tab === "all_bills" ? "All cash, insurance and credit bills for your branch." : isUploaderRole(profile.role) ? "Choose a PDF. Amounts and details are read automatically." : profile.role === "cashier" ? tab === "receipts" ? "Money received each day, to match with Tally." : tab === "archive" ? "Paid bills and supporting documents." : tab === "receivables" ? "Collect outstanding insurance and credit balances, and record follow-ups." : tab === "daily" ? "Everything submitted on this date — pending and paid." : "Today’s submissions. Search to find bills from any date." : reviewer ? "Approve insurance and credit requests, then track payment recovery." : tab === "insurer_collections" ? "Insurance bills with a share still due from the insurer, paid direct to the bank." : tab === "collections" ? "Money recorded in BillDesk each day, to match with the cash box, card machine and bank." : tab === "unpaid_credit" ? "Approved credit that has not been paid yet, and who is responsible for it." : profile.role === "accounts_head" ? "Every submitted bill in your branch, and what is still owed." : "Track paid bills, unpaid bills, and bills awaiting approval."}</p></div><button className="sd-secondary" disabled={busy} onClick={() => void perform(refreshStatus)}>Refresh</button></header>
+      {needsOlder && (tab !== "overview" || query.trim()) && !["staff", "activity"].includes(tab) && <p className="sd-older" role="status">Loading older bills…</p>}
       {(refreshError || needsRefresh) && <div className="sd-notice" role="alert">{needsRefresh ? "Result uncertain. Refresh status before retrying." : refreshError}<button disabled={busy} onClick={() => void perform(refreshStatus)}>Retry refresh</button></div>}
       {notice && <div className="sd-notice" role="status">{notice.includes("WhatsApp") && <WhatsAppIcon/>}{notice}<button aria-label="Dismiss message" onClick={() => setNotice("")}><X size={16}/></button></div>}
       <NotificationPanel phone={phone} cancelsOnly={!reviewer}/>
@@ -852,7 +865,7 @@ export function ServiceDesk({ demo, ready, initial, initialError = "", openBill 
           <label>Full name<input disabled={busy} name="fullName" maxLength={100} required/></label><label>User ID<input disabled={busy} name="staffId" autoComplete="off" pattern="[A-Za-z0-9_]{3,40}" title="3–40 letters, numbers or underscores" required/></label><label>Password<span className="sd-password-field"><input disabled={busy} name="password" type={showNewStaffPassword ? "text" : "password"} minLength={6} maxLength={8} placeholder="6–8 characters" autoComplete="new-password" required/><button className="sd-password-toggle" type="button" aria-label={showNewStaffPassword ? "Hide password" : "Show password"} aria-pressed={showNewStaffPassword} onClick={() => setShowNewStaffPassword(value => !value)}>{showNewStaffPassword ? <EyeOff size={19}/> : <Eye size={19}/>}</button></span></label><label>Role<select disabled={busy} name="role">{accountTypeOptions}</select></label><label>Branch<select disabled={busy} name="branch"><option value="">No branch (super admin / global accounts head)</option>{(data.branches ?? []).map(b => <option key={b.id} value={b.id}>{b.code} · {b.name}</option>)}</select></label><button className="sd-primary" disabled={busy}>Create account</button>
         </form>{staffPassword && <div className="sd-alert"><strong>Share privately; shown for this session only.</strong><p><code>{staffPassword}</code></p><button onClick={() => setStaffPassword("")}>Dismiss</button></div>}
         <div className="sd-table-wrap"><table><thead><tr><th>Name / User ID</th><th>Role</th><th>Branch</th><th>Status</th><th>Access</th></tr></thead><tbody>{data.staff.filter(p => !isBillSide(p)).map(p => <tr key={p.id}><td><strong>{p.full_name}</strong><small>{p.staff_id}</small></td><td>{p.id !== profile.id && p.staff_id !== "admin01" ? <select disabled={busy} value={accountType(p)} onChange={e => void action({ action: "change_role", target: p.id, role: e.target.value })}>{accountTypeOptions}</select> : jobTitle(p)}</td><td>{p.branch_id ? (data.branches ?? []).find(b => b.id === p.branch_id)?.code ?? "—" : "—"}</td><td>{p.active ? "Active" : "Disabled"}{p.must_change_password ? " · Temporary password" : ""}</td><td>{p.role === "accessories" && p.active && <label className="sd-canceller-switch"><input type="checkbox" disabled={busy} checked={p.can_cancel_accessories === true} onChange={e => void action({ action: "accessories_canceller", target: p.id, enabled: e.target.checked })}/>Can cancel accessories bills</label>}{p.role === "counter_sale" && p.active && <label className="sd-canceller-switch"><input type="checkbox" disabled={busy} checked={p.can_cancel_counter_sale === true} onChange={e => void action({ action: "counter_sale_canceller", target: p.id, enabled: e.target.checked })}/>Can cancel counter sale bills</label>}{mayMakeBills(p) && p.active && <label className="sd-canceller-switch"><input type="checkbox" disabled={busy} checked={p.makes_bills === true} onChange={e => void action({ action: "makes_bills", target: p.id, enabled: e.target.checked })}/>Also makes BP bills</label>}{p.id !== profile.id && <div className="sd-actions"><button disabled={busy} onClick={() => void action({ action: "reset_staff", target: p.id })}>Reset password</button><button disabled={busy} onClick={() => void action({ action: "toggle_staff", target: p.id, active: !p.active })}>{p.active ? "Disable" : "Enable"}</button>{p.staff_id !== "admin01" && <button className="sd-danger" disabled={busy} onClick={() => { if (window.confirm(`Permanently delete ${p.full_name} (${p.staff_id})? Their account and access will be removed. Bill and collection history will be retained.`)) void action({ action: "delete_staff", target: p.id }); }}><Trash2 size={16}/>Delete account</button>}</div>}</td></tr>)}</tbody></table></div>
-      </section> : tab === "collections" ? <DailyCollections snapshot={visible} actor={profile} onSelect={selectBill}/> : tab === "unpaid_credit" ? <UnpaidCredit snapshot={visible} actor={profile} onSelect={selectBill}/> : profile.role === "accounts_head" && tab === "bills" ? <AllBills snapshot={visible} stateOf={accountsState} onSelect={selectBill}/> : reviewer && tab !== "all_bills" && !onCancelTab ? <TeamLeaderWorkspace snapshot={visible} onSelect={selectBill} onViewBill={bill => { selectBill(bill.id); void openPdf(bill); }}/> : tab === "activity" ? <section className="sd-panel"><h2>Staff activity</h2>{data.audit.length ? data.audit.map(a => <div className="sd-audit-row" key={a.id}><ShieldCheck size={17}/><div><strong>{a.action.replaceAll("_"," ")} · {person(a.actor_id)}</strong><small>{dateTime(a.created_at)}{a.detail.reason ? " · " + String(a.detail.reason) : ""}{settlementAudit(a.detail) ? " · " + settlementAudit(a.detail) : ""}</small></div>{a.bill_id && <button onClick={() => { selectBill(a.bill_id); }}>Open bill <ChevronRight size={14}/></button>}</div>) : <p>No activity recorded yet.</p>}</section> : <>
+      </section> : tab === "collections" ? <DailyCollections snapshot={visible} actor={profile} onSelect={selectBill}/> : tab === "receipts" && profile.role === "cashier" ? <CashierReceipts snapshot={visible} actor={profile} onSelect={selectBill}/> : tab === "unpaid_credit" ? <UnpaidCredit snapshot={visible} actor={profile} onSelect={selectBill}/> : profile.role === "accounts_head" && tab === "bills" ? <AllBills snapshot={visible} stateOf={accountsState} onSelect={selectBill}/> : reviewer && tab !== "all_bills" && !onCancelTab ? <TeamLeaderWorkspace snapshot={visible} onSelect={selectBill} onViewBill={bill => { selectBill(bill.id); void openPdf(bill); }}/> : tab === "activity" && !demo ? <ActivityLog person={person} onOpen={selectBill}/> : tab === "activity" ? <section className="sd-panel"><h2>Staff activity</h2>{data.audit.length ? data.audit.map(a => <div className="sd-audit-row" key={a.id}><ShieldCheck size={17}/><div><strong>{a.action.replaceAll("_"," ")} · {person(a.actor_id)}</strong><small>{dateTime(a.created_at)}{a.detail.reason ? " · " + String(a.detail.reason) : ""}{settlementAudit(a.detail) ? " · " + settlementAudit(a.detail) : ""}</small></div>{a.bill_id && <button onClick={() => { selectBill(a.bill_id); }}>Open bill <ChevronRight size={14}/></button>}</div>) : <p>No activity recorded yet.</p>}</section> : <>
         {isUploaderRole(profile.role) && <><div className="sd-upload-launch"><button className="sd-primary" onClick={() => setUploadOpen(true)}><Upload size={18}/>Upload bills{files.length ? ` (${files.length})` : ""}</button></div></>}
         {daily && (tab === "overview" || tab === "daily") && <section aria-label="Daily analytics">
           <div className="sd-filters"><label>Submission date<input type="date" value={analyticsDay} onChange={e => setAnalyticsDay(e.target.value || indiaDate())}/></label><button className="sd-plain" onClick={() => setAnalyticsDay(indiaDate())}>Today</button><small>By submission date · current balances · INR</small></div>

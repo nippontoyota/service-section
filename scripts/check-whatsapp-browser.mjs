@@ -23,7 +23,7 @@ const server=createServer(async(req,res)=>{
  try {
   const url=new URL(req.url,backend), path=url.pathname;
   if(path==='/rest/v1/staff_sessions')return json(res,url.searchParams.get('token_hash')==='eq.'+hash?{staff_id:profile.id,profiles:profile}:null);
-  if(path==='/rest/v1/rpc/app_desk_snapshot')return json(res,snapshot());
+  if(path==='/rest/v1/rpc/app_desk_current')return json(res,snapshot());
   if(path==='/rest/v1/uploads')return json(res,snapshot().drafts);
   if(path==='/rest/v1/bills'){
    if(failLookup)return json(res,{message:'Synthetic lookup failure'},503);
