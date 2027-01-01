@@ -36,7 +36,7 @@ export function payerBalance(bill: Pick<DeskBill, "id" | "amount_paise" | "custo
 export function recordablePayers(bill: DeskBill, payments: Payment[], actor: Staff): ("customer" | "insurer")[] {
   const s = bill.settlement;
   if (!bill.uploads?.confirmed_at || isCancelled(bill) || isSupportingNote(bill) || !arrangementApproved(s) || s?.revoked) return [];
-  const leader = reviewsRequests(actor) && canApprove(actor);
+  const leader = reviewsRequests(actor) && canApprove(actor) && !actor.general_manager;
   const allowed: ("customer" | "insurer")[] = actor.role === "cashier" ? ["customer", "insurer"] : actor.role === "accounts_head" && actor.branch_id && s ? ["insurer", "customer"] : leader && s?.kind === "credit" ? ["customer"] : [];
   return allowed.filter(payer => (payerBalance(bill, payments, payer) ?? 0) > 0);
 }

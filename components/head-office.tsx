@@ -130,7 +130,7 @@ function BranchPage({ branch, period, days, today, branches, go, onSelect }: { b
     <InvoiceList key={branch.id} branches={branches} branch={branch.id} today={today} onSelect={onSelect}/>
     <section className="sd-panel sd-ledger ho-people"><div className="sd-section-heading"><div><h2>People</h2>{absent && absent.length > 0 && <p className="ho-absent">No {absent.map(r => accountTypeLabels[r].toLowerCase()).join(" or ")} account yet.</p>}</div></div>
       <Problem text={people.error} retry={people.reload}/>
-      {!staff ? !people.error && <Waiting what="people"/> : staff.length ? <ul>{staff.map(p => <li key={p.id}><span><strong>{p.name}</strong><small>{jobTitle({ role: p.role, manager: p.manager } as Staff)}</small></span><small>{p.bills ? `${plural(p.bills, "bill")} · last ${ago(p.last_at!, today).toLowerCase()}` : ""}</small></li>)}</ul> : <div className="sd-empty"><p>No accounts have been made for this branch.</p></div>}
+      {!staff ? !people.error && <Waiting what="people"/> : staff.length ? <ul>{staff.map(p => <li key={p.id}><span><strong>{p.name}</strong><small>{jobTitle({ role: p.role, manager: p.manager, general_manager: p.general_manager } as Staff)}</small></span><small>{p.bills ? `${plural(p.bills, "bill")} · last ${ago(p.last_at!, today).toLowerCase()}` : ""}</small></li>)}</ul> : <div className="sd-empty"><p>No accounts have been made for this branch.</p></div>}
     </section></>;
 }
 

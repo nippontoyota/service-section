@@ -142,8 +142,8 @@ test('settled requests without a receipt come first, then the latest receipt', (
 test('a BP Manager approves requests made of BP bills only, and the stamp carries their title', () => {
  const base=fixtureSnapshot(); base.payments=[]; base.bills=[{...base.bills[0],approval_status:'pending',approved_by:null,approved_at:null}];
  const person=(role: string)=>base.staff.find(p=>p.role===role)!;
- const plain=person('bp_team_leader'), bpm={...plain,id:'bpm',full_name:'BP Head',manager:true}, sm={...person('team_leader'),id:'sm',full_name:'Service Head',manager:true};
- base.staff.push(bpm,sm);
+ const plain=person('bp_team_leader'), bpm={...plain,id:'bpm',full_name:'BP Head',manager:true}, sm={...person('team_leader'),id:'sm',full_name:'Service Head',manager:true}, gm={...person('team_leader'),id:'gm',full_name:'General Head',general_manager:true};
+ base.staff.push(bpm,sm,gm);
  const run=(uploader: typeof plain, approver: typeof plain)=>{
   let data=structuredClone(base); data.bills[0].uploaded_by=uploader.id; const id=data.bills[0].id;
   const details={insurer:'Insurance Ltd',contactPerson:'Desk',contactNumber:'+919876543210',responsibleStaffId:uploader.id,dueDate:'2099-12-01'}, entries=[{billId:id,insurerPaise:1800000}];
@@ -152,6 +152,7 @@ test('a BP Manager approves requests made of BP bills only, and the stamp carrie
   return data.bills[0].settlement!.approved_title;
  };
  assert.equal(run(person('service_advisor_bp'),bpm),'BP Manager'); assert.equal(run(person('service_advisor_bp'),sm),'Service Manager'); assert.equal(run(person('service_advisor'),sm),'Service Manager');
+ for (const role of ['service_advisor','service_advisor_bp','accessories','counter_sale']) assert.equal(run(person(role),gm),'General Manager',role);
  assert.throws(()=>run(person('service_advisor'),bpm),/Team Leader required/); assert.throws(()=>run(person('service_advisor_bp'),plain),/Team Leader required/);
 });
 

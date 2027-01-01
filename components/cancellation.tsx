@@ -1,6 +1,6 @@
 "use client";
 import { isCancelled, money, type DeskBill, type Snapshot, type Staff } from "@/lib/desk";
-import { cancelBlock, cancelOwner, mayCancel, replacedBy, replacementMatches, replaces, type ReplacementChoice } from "@/lib/cancellation";
+import { cancelBlock, cancelOwner, cancelsDepartment, mayCancel, replacedBy, replacementMatches, replaces, type ReplacementChoice } from "@/lib/cancellation";
 
 type Submit = (body: { action: string; [key: string]: unknown }) => Promise<boolean | undefined>;
 const reference = (value: string | null | undefined) => value || "an unread invoice";
@@ -26,6 +26,7 @@ export function CancellationRequests({ snapshot, actor, busy, onSubmit, onSelect
 
 export function CancelBillButton({ bill, snapshot, actor, busy, onSubmit }: { bill: DeskBill; snapshot: Snapshot; actor: Staff; busy: boolean; onSubmit: Submit }) {
   if (isCancelled(bill) || !bill.uploads?.confirmed_at) return null;
+  if (!actor.general_manager && cancelOwner(bill, snapshot) === "general_manager") return actor.role === "bp_team_leader" || actor.role === "team_leader" || cancelsDepartment(actor) ? <small className="sd-muted">The General Manager cancels bills in this branch.</small> : null;
   if (actor.role === "bp_team_leader" && cancelOwner(bill, snapshot) === "team_leader") return <small className="sd-muted">This customer also has bills from other departments, so the Team Leader cancels this one.</small>;
   if (!mayCancel(actor, bill, snapshot)) return null;
   const block = cancelBlock(bill, snapshot);

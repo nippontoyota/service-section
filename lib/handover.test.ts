@@ -23,7 +23,7 @@ test("each person can record only the payments they are allowed to, before the c
   for (const [actor, onCredit, onInsurance, onOrdinary] of [
     [cashier, ["customer"], ["customer", "insurer"], ["customer"]], [accounts, ["customer"], ["insurer", "customer"], []], [leader, ["customer"], [], []], [bpManager, ["customer"], [], []],
     // Head office, a Team Leader who does not approve, a BP Team Leader who is not the manager, and advisors.
-    [person("accounts_head", { branch_id: null }), [], [], []], [person("team_leader", { can_approve: false }), [], [], []], [person("bp_team_leader"), [], [], []], [person("service_advisor"), [], [], []], [person("super_admin"), [], [], []],
+    [person("accounts_head", { branch_id: null }), [], [], []], [person("team_leader", { can_approve: false }), [], [], []], [person("bp_team_leader"), [], [], []], [person("service_advisor"), [], [], []], [person("super_admin"), [], [], []], [person("team_leader", { general_manager: true }), [], [], []],
   ] as [Staff, string[], string[], string[]][]) assert.deepEqual([who(credit, actor), who(insurance, actor), who(ordinary, actor)], [onCredit, onInsurance, onOrdinary], actor.role);
   for (const state of ["draft", "pending", "returned", "revoked"]) for (const actor of [cashier, accounts, leader]) assert.deepEqual(who(start("credit", {}, state), actor), [], state);
   // Once the customer's share is paid, only the insurer is left to pay.

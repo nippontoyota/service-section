@@ -19,7 +19,7 @@ export type MissingInvoice = { branch_ids: string[]; series: string; type: strin
 export type MissingPage = { total: number; groups: { branch_ids: string[]; series: string; type: string | null; missing: number }[]; rows: MissingInvoice[] };
 export type HeadPayment = { id: string; bill_id: string; branch_id: string; invoice: string | null; customer: string; vehicle: string; amount: number; method: string; typed: string; reference: string | null; at: string; recorded_by: string | null; reversal: boolean };
 export type PaymentPage = { methods: Record<string, { payments: number; amount: number }>; rows: HeadPayment[] };
-export type HeadPerson = { id: string; name: string; role: Role; manager: boolean; bills: number; last_at: string | null };
+export type HeadPerson = { id: string; name: string; role: Role; manager: boolean; general_manager?: boolean; bills: number; last_at: string | null };
 
 export const shiftDay = (day: string, by: number) => new Date(Date.parse(day) + by * 86400000).toISOString().slice(0, 10);
 export type Period = "today" | "yesterday" | "week" | "month" | "custom";

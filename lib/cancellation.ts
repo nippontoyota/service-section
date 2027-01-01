@@ -2,9 +2,9 @@ import { canApprove, customerKey, isCancelled, isSupportingNote, type DeskBill, 
 import { payerCollected, vehicleKey } from "./settlement";
 
 // Mirrors bill_cancel_by / app_cancel_bill / replacement_matches in
-// 202612220001_bill_cancellation_by_department.sql and 202612280003_counter_sale_canceller.sql. The database decides; this drives the
+// 202612220001_bill_cancellation_by_department.sql, 202612280003_counter_sale_canceller.sql and 202701010001_general_manager.sql. The database decides; this drives the
 // screens and the demo workspace.
-export type CancelOwner = "team_leader" | "bp_team_leader" | "accessories" | "counter_sale";
+export type CancelOwner = "general_manager" | "team_leader" | "bp_team_leader" | "accessories" | "counter_sale";
 export type BillLink = { id: string; reference: string | null; cancelled?: boolean };
 // A bill id means "this replaces that bill"; false means "this is a separate bill".
 export type ReplacementChoice = string | false;
@@ -21,6 +21,7 @@ export const cancelsDepartment = (staff: Staff) => (staff.role === "accessories"
 // Which role answers for this bill. The server sends cancel_by; only the demo works it out here.
 export function cancelOwner(bill: DeskBill, snapshot: Snapshot): CancelOwner | null {
   if (bill.cancel_by !== undefined) return bill.cancel_by;
+  if (snapshot.staff.some(p => p.active && p.general_manager)) return "general_manager";
   const role = roleOf(snapshot.staff, bill.uploaded_by);
   if (role === "counter_sale" && snapshot.staff.some(p => p.active && p.can_cancel_counter_sale)) return "counter_sale";
   if (role === "service_advisor" || role === "counter_sale") return "team_leader";
@@ -33,7 +34,7 @@ export function cancelOwner(bill: DeskBill, snapshot: Snapshot): CancelOwner | n
 }
 export function mayCancel(staff: Staff, bill: DeskBill, snapshot: Snapshot) {
   const authorised = staff.role === "bp_team_leader" || (staff.role === "team_leader" && canApprove(staff)) || cancelsDepartment(staff);
-  return authorised && Boolean(bill.uploads?.confirmed_at) && cancelOwner(bill, snapshot) === staff.role;
+  return authorised && Boolean(bill.uploads?.confirmed_at) && cancelOwner(bill, snapshot) === (staff.general_manager ? "general_manager" : staff.role);
 }
 // Why a bill cannot be cancelled right now, in words the person reading it can act on.
 export function cancelBlock(bill: DeskBill, snapshot: Snapshot): string | null {

@@ -134,3 +134,13 @@ test("a Service Manager and a BP Manager cancel what the matching leader cancels
   assert.deepEqual(["demo-tl", "sm", "demo-bp-manager", "bpm"].map(id => jobTitle(who(data, id))), ["Team Leader", "Service Manager", "BP Team Leader", "BP Manager"]);
   assert.ok(isAccountType("bp_manager")); for (const bad of ["manager", "toString", null, ""]) assert.ok(!isAccountType(bad));
 });
+
+test("where a branch has a General Manager, only they cancel, whatever the department", () => {
+  const data = setup(), bill = data.bills[1]; who(data, "demo-counter-sale").can_cancel_counter_sale = true;
+  const gm = { ...who(data, "demo-tl"), id: "gm", staff_id: "gm", full_name: "General Head", general_manager: true }; data.staff.push(gm, { ...gm, id: "sm", staff_id: "sm", general_manager: false, manager: true });
+  assert.ok(isAccountType("general_manager")); assert.equal(jobTitle(gm), "General Manager");
+  for (const uploader of ["demo-advisor", "demo-counter-sale", "demo-bp-advisor", "demo-accessories"]) { bill.uploaded_by = uploader; assert.deepEqual(data.staff.filter(p => mayCancel(p, bill, data)).map(p => p.id), ["gm"], uploader); }
+  assert.throws(() => demoCancelBill(data, who(data, "demo-tl"), bill.id, "Wrong"), /not authorised/); assert.ok(demoCancelBill(data, gm, bill.id, "Wrong").bills.find(b => b.id === bill.id)!.cancelled_at);
+  // The department rules come back if that login is turned off.
+  gm.active = false; bill.uploaded_by = "demo-accessories"; assert.deepEqual(data.staff.filter(p => p.active && mayCancel(p, bill, data)).map(p => p.id), ["demo-accessories"]);
+});

@@ -735,4 +735,33 @@ await check_("leaders record credit payments, accounts and the cashier record bo
   for (const who of ["tl", "cashier", "accounts"]) assert.equal((await snapshot(who)).payments.find(p => p.id === all[1].id)?.handed_over_to, staff.cashier, who);
   for (const role of ["anon", "authenticated"]) assert.equal((await one("select bool_or(has_function_privilege($1,oid,'execute')) p from pg_proc where proname in ('app_confirm_handover','handover_waiting','app_settle_bills')", [role])).p, false);
 });
+await check_("a General Manager is the only one who cancels in the branch, approves every department, and takes no money", async () => {
+  const branch = (await one("insert into branches(code,name) values('GMM1','GMM1') returning id")).id;
+  const account = async (key, role) => { staff[key] = (await one("select app_staff_account($1,'create_staff',null,$6,$2,$3,$4,null,$5) id", [staff.admin, "g_" + key.toLowerCase(), key, role, branch, "scrypt$32768$8$3$" + "0".repeat(32) + "$" + "0".repeat(128)])).id; };
+  for (const [key, role] of [["gSa", "service_advisor"], ["gBp", "service_advisor_bp"], ["gAcc", "accessories"], ["gCs", "counter_sale"], ["gCash", "cashier"], ["gGm", "general_manager"], ["gTl", "team_leader"], ["gSm", "service_manager"], ["gBptl", "bp_team_leader"]]) await account(key, role);
+  const flags = key => one("select role, manager, general_manager gm, can_approve from profiles where id=$1", [staff[key]]);
+  assert.deepEqual(await flags("gGm"), { role: "team_leader", manager: false, gm: true, can_approve: true }); assert.equal((await flags("gTl")).gm, false);
+  await assert.rejects(account("gGm2", "general_manager"), /already has an active General Manager/); await assert.rejects(account("gTl2", "team_leader"), /one_active_team_leader/);
+  await db.query("select app_set_accessories_canceller($1,$2,true)", [staff.admin, staff.gAcc]); await db.query("select app_set_counter_sale_canceller($1,$2,true)", [staff.admin, staff.gCs]);
+  const only_ = async (b, who = ["gTl", "gSm", "gBptl", "gAcc", "gCs", "admin"]) => { for (const w of who) await assert.rejects(cancel(w, b), /Only the General Manager|not authorised/, w); };
+  for (const by of ["gSa", "gBp", "gAcc", "gCs"]) {
+    const b = await submit(by); assert.equal((await seen("gGm", b))?.cancel_by, "general_manager", by); await only_(b);
+    await assert.rejects(cancel("tl", b), /not found in your branch/); await cancel("gGm", b); assert.equal((await row(b)).cancelled_by, staff.gGm); assert.ok(await seen("gGm", b), "a cancelled bill stays listed");
+  }
+  // Drafts of other departments and other branches stay out of sight.
+  assert.equal(await seen("gGm", await draft("gAcc")), undefined); const elsewhere = await submit("acc1"); assert.equal(await seen("gGm", elsewhere), undefined); await assert.rejects(cancel("gGm", elsewhere), /not found in your branch/);
+  // Credit from every department, signed with the title; the person who approved cannot record the money.
+  for (const by of ["gSa", "gBp", "gAcc"]) { const b = await submit(by); await credit([b]); await step(by, "submit_request", b); const s = await caseOf(b); await step("gGm", "approve_request", b, { kind: "credit", details: s.details, entries: s.proposal });
+    assert.equal((await caseOf(b)).approved_title, "General Manager"); await assert.rejects(collect([b], "gGm"), /does not record payments/); await collect([b], "gTl"); await assert.rejects(cancel("gGm", b), /Money has been collected/); }
+  // A replaced bill alerts the General Manager's phone and nobody else's.
+  for (const key of ["gGm", "gTl", "gBptl", "gCs"]) await db.query("insert into push_subscriptions(staff_id,endpoint,p256dh,auth,session_hash) values($1,$2,'k','a','s')", [staff[key], "https://push.test/" + key]);
+  const old = await submit("gSa", { amount: 77000 }), next = await submit("gSa", { amount: 77000 }); await db.query("update bills set replaces_bill_id=$1 where id=$2", [old.id, next.id]);
+  const asked = (await one("select app_push_cancellations($1) r", [next.upload])).r; assert.deepEqual(asked.map(a => a.phones.map(p => p.endpoint)), [["https://push.test/gGm"]]);
+  await assert.rejects(db.query("select app_keep_bill($1,$2)", [staff.gTl, old.id]), /Only the General Manager/); await db.query("select app_keep_bill($1,$2)", [staff.gGm, old.id]); assert.equal((await row(next)).replaces_bill_id, null);
+  // Turned off, the department rules return; a change of role clears the mark.
+  await db.query("select app_staff_account($1,'toggle_staff',$2,null,null,null,null,false,null)", [staff.admin, staff.gGm]); await assert.rejects(cancel("gGm", old)); await cancel("gTl", old); await cancel("gAcc", await submit("gAcc"));
+  await db.query("select app_staff_account($1,'change_role',$2,null,null,null,'cashier',null,null)", [staff.admin, staff.gGm]); assert.equal((await flags("gGm")).gm, false);
+  await db.query("select app_staff_account($1,'change_role',$2,null,null,null,'general_manager',null,null)", [staff.admin, staff.gTl]); assert.deepEqual(await flags("gTl"), { role: "team_leader", manager: false, gm: true, can_approve: true });
+  await assert.rejects(db.query("select app_staff_account($1,'create_staff',null,'x','g_none','None','general_manager',null,null)", [staff.admin]), /branch is required/);
+});
 console.log(passed + " passed" + (process.exitCode ? ", with failures" : "")); process.exit();
